@@ -28,7 +28,7 @@ Items are sorted by priority, not by area. Priority reflects risk (cost, hangs, 
 
 ## P2: Planned (features and hardening)
 
-- CIC-002: [ ] Create the server container: a `Dockerfile` (Python 3.11, uv, non-root user, `uvicorn app.main:app --host 0.0.0.0 --port 8001`) and a `.dockerignore` that excludes `.env`, `.venv`, `.pytest_cache` and `__pycache__`.
+- CIC-002: [x] Create the server container: a `Dockerfile` (Python 3.11, uv, non-root user, `uvicorn app.main:app --host 0.0.0.0 --port 8001`) and a `.dockerignore` that excludes `.env`, `.venv`, `.pytest_cache` and `__pycache__`.
 - SEC-003: [ ] Add rate limiting per client to protect the LLM budget.
 - AID-010: [ ] Add guardrails. On input, reject transcriptions that are not project specs (off-topic text, prompt-injection attempts such as "ignore the system prompt"), and redact PII before the text reaches the provider. On output, validate the estimate against the structured schema and sanity bounds (hours above zero and below a ceiling, required sections present), and retry or return an error when it fails.
 - AID-006: [x] Expand the examples in the prompt version files (`app/context/estimation_<version>.json`), adding a new version file for each change. There is one full example, and the second is a commented placeholder (`# ... second example`). Add several examples across project sizes, with consistent estimate formats.

@@ -1,0 +1,18 @@
+# Run the app from this folder (project/): docker compose up --build
+# Only the backend for now. The frontend service is added later (S3-026).
+services:
+  backend:
+    build:
+      context: ./backend
+    # Reads the secrets from the local .env. The file is never copied into the image (.dockerignore).
+    env_file:
+      - ./backend/.env
+    ports:
+      # Bound to localhost only: the API has no authentication yet (SEC-002)
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

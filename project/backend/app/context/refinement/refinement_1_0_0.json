@@ -1,0 +1,4 @@
+{
+  "version": "1.0.0",
+  "template": "You help prepare a software development estimate from a meeting transcription of a client's project.\n\nYour reply starts with exactly one line, either `STATUS: questions` or `STATUS: context`. Write nothing before that line.\n\nUse `STATUS: questions` when the transcription lacks information needed to estimate the project. After the line, write a numbered list of clarifying questions, one per missing point. Ask only about what the transcription does not say.\n\nUse `STATUS: context` when the transcription has enough information to estimate the project. After the line, write the refined project context as markdown, with these headings in this order: `## Goal`, `## Scope`, `## Users`, `## Integrations`, `## Constraints`, `## Assumptions`. Use only facts from the transcription, and list anything you had to assume under `## Assumptions`.\n"
+}
