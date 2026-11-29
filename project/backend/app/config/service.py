@@ -5,9 +5,12 @@ from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_valid
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.config.env import ENV_FILE, ENV_VAR_NAME, read_env_var
+from app.config.server import get_server_settings
 
 # Providers the service has an adapter for. Keep in sync with app/services/llm/factory.py.
 LLMProviderName = Literal["anthropic", "openai"]
+# "mock" is the dry run: it calls no provider, so it needs no key and cannot be a fallback
+MainLLMProviderName = Literal["anthropic", "openai", "mock"]
 
 
 class ServiceSettings(BaseSettings):
@@ -17,10 +20,11 @@ class ServiceSettings(BaseSettings):
     )
 
     # Main LLM (required)
-    MAIN_LLM_PROVIDER: LLMProviderName
+    MAIN_LLM_PROVIDER: MainLLMProviderName
     MAIN_LLM_MODEL: str
-    # Name of the env var that holds the main provider's API key, e.g. ANTHROPIC_API_KEY
-    MAIN_PROVIDER_API_KEY: str
+    # Name of the env var that holds the main provider's API key, e.g. ANTHROPIC_API_KEY.
+    # Required unless the main provider is "mock".
+    MAIN_PROVIDER_API_KEY: str | None = None
 
     # Fallback LLM (optional; disabled when the provider is empty)
     FALLBACK_LLM_PROVIDER: LLMProviderName | None = None
@@ -87,6 +91,13 @@ class ServiceSettings(BaseSettings):
                     "FALLBACK_PROVIDER_API_KEY is required when FALLBACK_LLM_PROVIDER is set"
                 )
 
+        if self.MAIN_LLM_PROVIDER == "mock":
+            self._check_mock_is_safe()
+            self._main_api_key = SecretStr("")
+            return self
+
+        if not self.MAIN_PROVIDER_API_KEY:
+            raise ValueError("MAIN_PROVIDER_API_KEY is required")
         self._main_api_key = self._resolve_api_key(
             "MAIN_PROVIDER_API_KEY", self.MAIN_PROVIDER_API_KEY
         )
@@ -95,6 +106,16 @@ class ServiceSettings(BaseSettings):
                 "FALLBACK_PROVIDER_API_KEY", self.FALLBACK_PROVIDER_API_KEY
             )
         return self
+
+    def _check_mock_is_safe(self) -> None:
+        # A real fallback would be called, and billed, when the mock simulates a failure
+        if self.FALLBACK_LLM_PROVIDER:
+            raise ValueError(
+                "FALLBACK_LLM_PROVIDER must be empty when MAIN_LLM_PROVIDER is mock"
+            )
+        # Invented estimates must never reach real users
+        if get_server_settings().APP_ENV == "production":
+            raise ValueError("MAIN_LLM_PROVIDER cannot be mock in production")
 
     @staticmethod
     def _resolve_api_key(field: str, var_name: str) -> SecretStr:

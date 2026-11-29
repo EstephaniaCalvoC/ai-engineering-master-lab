@@ -1,11 +1,13 @@
 from app.services.llm.anthropic_adapter import AnthropicAdapter
 from app.services.llm.base import DEFAULT_MAX_RETRIES, LLMAdapter
+from app.services.llm.mock_adapter import MockAdapter
 from app.services.llm.openai_adapter import OpenAIAdapter
 
-# Keys must match the values allowed by LLMProviderName in app/config/service.py.
+# Keys must match the values allowed by MainLLMProviderName in app/config/service.py.
 _ADAPTERS: dict[str, type[LLMAdapter]] = {
     AnthropicAdapter.provider: AnthropicAdapter,
     OpenAIAdapter.provider: OpenAIAdapter,
+    MockAdapter.provider: MockAdapter,
 }
 
 

@@ -9,7 +9,61 @@ def test_main_llm_provider_and_model_are_required():
         ServiceSettings()
 
     missing = {error["loc"][0] for error in exc.value.errors()}
-    assert missing == {"MAIN_LLM_PROVIDER", "MAIN_LLM_MODEL", "MAIN_PROVIDER_API_KEY"}
+    assert missing == {"MAIN_LLM_PROVIDER", "MAIN_LLM_MODEL"}
+
+
+def test_real_main_provider_requires_a_key_reference(main_llm, monkeypatch):
+    monkeypatch.delenv("MAIN_PROVIDER_API_KEY")
+
+    with pytest.raises(ValidationError, match="MAIN_PROVIDER_API_KEY is required"):
+        ServiceSettings()
+
+
+@pytest.fixture
+def mock_llm(monkeypatch):
+    monkeypatch.setenv("MAIN_LLM_PROVIDER", "mock")
+    monkeypatch.setenv("MAIN_LLM_MODEL", "mock-1")
+
+
+def test_mock_provider_needs_no_api_key(mock_llm):
+    settings = ServiceSettings()
+
+    assert settings.main_api_key.get_secret_value() == ""
+    assert settings.fallback_api_key is None
+
+
+def test_mock_provider_does_not_read_a_leftover_key_reference(mock_llm, monkeypatch):
+    # Points to a variable that is not set, which a real provider would reject
+    monkeypatch.setenv("MAIN_PROVIDER_API_KEY", "TEST_MAIN_API_KEY")
+
+    assert ServiceSettings().main_api_key.get_secret_value() == ""
+
+
+def test_mock_provider_rejects_a_fallback(mock_llm, monkeypatch):
+    monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
+
+    with pytest.raises(ValidationError, match="FALLBACK_LLM_PROVIDER must be empty"):
+        ServiceSettings()
+
+
+def test_mock_cannot_be_the_fallback(main_llm, monkeypatch):
+    monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "mock")
+
+    with pytest.raises(ValidationError) as exc:
+        ServiceSettings()
+
+    assert {error["loc"][0] for error in exc.value.errors()} == {
+        "FALLBACK_LLM_PROVIDER"
+    }
+
+
+def test_mock_provider_is_rejected_in_production(mock_llm, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "production")
+
+    with pytest.raises(ValidationError, match="cannot be mock in production"):
+        ServiceSettings()
 
 
 def test_defaults_when_only_required_values_are_set(main_llm):

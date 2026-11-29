@@ -8,6 +8,7 @@ Items are sorted by priority, not by area. Priority reflects risk (cost, hangs, 
 
 - FDT-001: [x] Add `ruff` (lint and format) to `estimator-cag/pyproject.toml` as a dev dependency, and fix the violations it reports.
 - FDT-002: [x] Add a pytest marker for integration tests and skip them by default, so `uv run pytest` never calls a real LLM.
+- FDT-003: [x] Add a dry run mode: a mock LLM adapter (`MAIN_LLM_PROVIDER=mock`) with random replies and simulated errors, and a `make dry-run` command, to try the API and frontend without provider calls.
 - SEC-001: [x] Add a maximum length to `transcription` in `app/schemas/estimation.py`. It only has `min_length=100` today, so one request can send an arbitrarily large prompt and cost.
 - SEC-004: [x] Set an explicit timeout and `max_tokens` on the OpenAI call. The Anthropic call already has `max_tokens=4096`; the OpenAI call has neither.
 - SEC-005: [x] Handle an empty `message.content` from the OpenAI response in `OpenAIAdapter.generate` (`app/services/llm/openai_adapter.py`). It currently returns `None`, which fails the response schema.

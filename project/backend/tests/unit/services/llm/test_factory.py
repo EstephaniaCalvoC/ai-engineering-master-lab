@@ -2,7 +2,7 @@ from typing import get_args
 
 import pytest
 
-from app.config.service import LLMProviderName
+from app.config.service import MainLLMProviderName
 from app.services.llm import build_adapter
 from app.services.llm.anthropic_adapter import AnthropicAdapter
 from app.services.llm.factory import _ADAPTERS
@@ -30,4 +30,4 @@ def test_build_adapter_rejects_unknown_provider():
 
 def test_adapter_registry_matches_settings_provider_names():
     # Every provider allowed in settings needs an adapter, and no adapter may be unlisted.
-    assert set(_ADAPTERS) == set(get_args(LLMProviderName))
+    assert set(_ADAPTERS) == set(get_args(MainLLMProviderName))

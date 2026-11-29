@@ -13,6 +13,7 @@ from app.context.refinement.refinement_prompt import (
 from app.schemas.chat import ChatDelta, ChatFinal, ChatRequest
 from app.services.chat_sessions import ChatSessionStore
 from app.services.llm import LLMInvalidResponse, LLMUnavailable
+from app.services.llm.mock_adapter import FINAL_ROUND_MARKER, MockAdapter
 from tests.helpers.llm import FakeAdapter, drain
 
 
@@ -326,3 +327,18 @@ def test_length_limit_covers_all_user_text_but_not_model_replies(chat, monkeypat
 
     assert rejection(chat, session_id=session_id, answer="a" * 11) == (422, "too_long")
     chat.run(questions(), session_id=session_id, answer="a" * 10)
+
+
+def test_mock_adapter_replies_work_through_a_whole_conversation(chat):
+    mock = MockAdapter(model="mock-1", chunk_delay=0, seed=0)
+
+    first = chat.run(mock)[-1]
+    second = chat.run(mock, session_id=first.session_id, answer="About 50 users")[-1]
+
+    assert (first.status, first.provider) == ("questions", "mock")
+    assert (second.status, second.round) == ("context", 2)
+    assert second.project_context.startswith("[MOCK]")
+
+
+def test_mock_adapter_recognizes_the_final_round_notice(chat):
+    assert FINAL_ROUND_MARKER in chat.refinement.FINAL_ROUND_NOTICE

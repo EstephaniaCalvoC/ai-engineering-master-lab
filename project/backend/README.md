@@ -76,7 +76,8 @@ estimator-cag/
 │   │       ├── base.py       ← LLMAdapter and LLMResult
 │   │       ├── factory.py    ← Builds the adapter for a provider name
 │   │       ├── anthropic_adapter.py
-│   │       └── openai_adapter.py
+│   │       ├── openai_adapter.py
+│   │       └── mock_adapter.py   ← Dry run: invented replies, no provider calls
 │   │
 │   └── schemas/              ← Data contracts (request/response)
 │       ├── __init__.py
@@ -102,6 +103,7 @@ estimator-cag/
 ├── .env.example
 ├── .gitignore
 ├── .python-version
+├── Makefile                  ← `make dry-run`
 ├── pyproject.toml
 └── uv.lock
 ```
@@ -126,15 +128,40 @@ uv run uvicorn app.main:app --reload --port 8001
 
 The server runs at `http://127.0.0.1:8001`. Open `http://127.0.0.1:8001/docs` for the interactive API documentation.
 
+### Dry run (mock LLM)
+
+To try the API or the frontend at no cost, run the server with the mock provider. It needs `make` and no API key:
+
+```bash
+make dry-run            # or: make dry-run PORT=8002
+```
+
+The command sets `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` for that run only. Your other settings still apply, including the transcription length limits.
+
+Replies are random, follow the real formats and are marked `[MOCK]`. The refinement chat asks questions in the first round and writes the project context after your answer, or at once if the first round is the final one. `provider` is `mock`.
+
+To simulate a failure, include one of these markers in the message you send:
+
+| Marker | `/api/v1/estimate` | `/api/v1/estimate/chat` `error` event |
+|--------|--------------------|---------------------------------------|
+| `[[mock:rate_limited]]` | `429` | `rate_limited` |
+| `[[mock:unavailable]]` | `503` | `unavailable` |
+| `[[mock:invalid]]` | `502` | `invalid` |
+| `[[mock:mid_stream]]` | No effect | `unavailable`, after part of the reply |
+
+In the chat, only the newest message is checked, so you can make any round fail.
+
+A dry run doesn't test the provider SDK calls, prompt quality or real response times. The app refuses to start with `mock` when `APP_ENV=production` or when a fallback provider is set.
+
 ### Environment variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `APP_ENV` | No | Runtime environment, such as `development` or `production`. Defaults to `development`. |
 | `LOG_LEVEL` | No | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. Defaults to `DEBUG`. |
-| `MAIN_LLM_PROVIDER` | Yes | Main LLM provider to use: `anthropic` or `openai`. |
+| `MAIN_LLM_PROVIDER` | Yes | Main LLM provider to use: `anthropic`, `openai` or `mock` (see [Dry run](#dry-run-mock-llm)). |
 | `MAIN_LLM_MODEL` | Yes | Main model ID for the selected provider, such as `claude-sonnet-5-5` for Anthropic. |
-| `MAIN_PROVIDER_API_KEY` | Yes | Name of the environment variable that holds the main provider's API key, such as `ANTHROPIC_API_KEY`. This is the name, not the key. |
+| `MAIN_PROVIDER_API_KEY` | Unless the provider is `mock` | Name of the environment variable that holds the main provider's API key, such as `ANTHROPIC_API_KEY`. This is the name, not the key. |
 | `FALLBACK_LLM_PROVIDER` | No | Fallback LLM provider, used if the main provider fails: `anthropic` or `openai`. Leave empty to disable the fallback. |
 | `FALLBACK_LLM_MODEL` | If `FALLBACK_LLM_PROVIDER` is set | Model ID for the fallback provider, such as `gpt-4o` for OpenAI. |
 | `FALLBACK_PROVIDER_API_KEY` | If `FALLBACK_LLM_PROVIDER` is set | Name of the environment variable that holds the fallback provider's API key, such as `OPENAI_API_KEY`. This is the name, not the key. |
