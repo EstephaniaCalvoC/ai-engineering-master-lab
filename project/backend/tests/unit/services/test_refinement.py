@@ -15,6 +15,7 @@ from app.services.chat_sessions import ChatSessionStore
 from app.services.llm import LLMInvalidResponse, LLMUnavailable
 from app.services.llm.mock_adapter import FINAL_ROUND_MARKER, MockAdapter
 from tests.helpers.llm import FakeAdapter, drain
+from tests.helpers.logs import events_named
 
 
 @pytest.fixture
@@ -200,13 +201,10 @@ def test_finished_round_logs_prompt_version_and_route_without_the_transcription(
     with caplog.at_level("INFO", logger="app.services.refinement"):
         chat.run(main)
 
-    messages = [
-        r.getMessage() for r in caplog.records if r.name == "app.services.refinement"
-    ]
-    assert len(messages) == 1
-    assert f"prompt_version={ACTIVE_REFINEMENT_PROMPT_VERSION}" in messages[0]
-    assert "status=questions" in messages[0]
-    assert "A" * 120 not in messages[0]
+    [event] = events_named(caplog, "refinement_round_finished")
+    assert event["prompt_version"] == ACTIVE_REFINEMENT_PROMPT_VERSION
+    assert (event["operation"], event["status"]) == ("chat", "questions")
+    assert "A" * 120 not in str(event)
 
 
 def questions(text="Q1"):

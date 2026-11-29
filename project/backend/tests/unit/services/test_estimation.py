@@ -19,6 +19,7 @@ from app.services.llm import (
     LLMUnavailable,
 )
 from tests.helpers.llm import FakeAdapter, drain, sample_estimate
+from tests.helpers.logs import events_named
 
 
 async def collect(pieces) -> list[str]:
@@ -88,7 +89,7 @@ def test_fallback_adapter_is_none_when_not_configured(estimation_service):
 
 def test_fallback_adapter_is_built_when_configured(main_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")
     monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
     monkeypatch.setenv("TEST_FALLBACK_API_KEY", "sk-test-fallback")
     monkeypatch.setenv("LLM_MAX_RETRIES", "3")
@@ -101,7 +102,7 @@ def test_fallback_adapter_is_built_when_configured(main_llm, monkeypatch):
     assert service.llm.max_retries == 3
     assert service.fallback_llm is not None
     assert service.fallback_llm.provider == "openai"
-    assert service.fallback_llm.model == "gpt-4o"
+    assert service.fallback_llm.model == "gpt-6.2-sol"
     assert service.fallback_llm.max_retries == 3
 
 
@@ -131,7 +132,10 @@ def test_generate_estimation_falls_back_on_provider_errors(
     assert result["estimation_output_data"] == sample_estimate()
     assert len(main.calls) == 1
     assert len(fallback.calls) == 1
-    assert "falling back to openai/gpt-4o-fallback" in caplog.text
+    [event] = events_named(caplog, "llm_fallback_triggered")
+    assert (event["to_provider"], event["to_model"]) == ("openai", "gpt-4o-fallback")
+    assert event["from_model"] == "claude-main"
+    assert event["error_type"] == type(provider_error).__name__
 
 
 def test_generate_estimation_does_not_fall_back_on_invalid_response(
@@ -220,7 +224,10 @@ def test_stream_estimation_text_falls_back_when_main_fails_before_first_piece(
     assert pieces == ["Fallback", " reply"]
     assert len(main.stream_calls) == 1
     assert len(fallback.stream_calls) == 1
-    assert "falling back to openai/gpt-4o-fallback" in caplog.text
+    [event] = events_named(caplog, "llm_fallback_triggered")
+    assert (event["to_provider"], event["to_model"]) == ("openai", "gpt-4o-fallback")
+    assert event["from_model"] == "claude-main"
+    assert event["error_type"] == type(provider_error).__name__
 
 
 @pytest.mark.parametrize(

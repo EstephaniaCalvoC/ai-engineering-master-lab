@@ -22,6 +22,8 @@ from app.services.llm.base import (
     LLMResult,
     Message,
     ModelT,
+    StreamStats,
+    TokenUsage,
 )
 from app.services.llm.errors import (
     LLMInvalidResponse,
@@ -127,12 +129,21 @@ class MockAdapter(LLMAdapter):
             )
         await asyncio.sleep(self.generate_delay)
         _raise_marked_error(user_message)
+        estimate = self._random_estimate()
         return LLMResult(
-            data=self._random_estimate(), model=self.model, provider=self.provider
+            data=estimate,
+            model=self.model,
+            provider=self.provider,
+            usage=_invented_usage(
+                system_prompt + user_message, estimate.model_dump_json()
+            ),
         )
 
     async def stream(
-        self, system_prompt: str, messages: list[Message]
+        self,
+        system_prompt: str,
+        messages: list[Message],
+        stats: StreamStats | None = None,
     ) -> AsyncIterator[str]:
         # Only the newest message is checked, so a marker can target any round
         user_message = messages[-1]["content"]
@@ -153,6 +164,9 @@ class MockAdapter(LLMAdapter):
                 raise LLMUnavailable("Mock error: the stream failed partway")
             await asyncio.sleep(self.chunk_delay)
             yield piece
+        if stats is not None:
+            prompt = system_prompt + "".join(item["content"] for item in messages)
+            stats.usage = _invented_usage(prompt, reply)
 
     def _random_estimate(self) -> EstimationOutputData:
         chosen = set(
@@ -195,6 +209,13 @@ class MockAdapter(LLMAdapter):
             for heading, options in CONTEXT_SECTIONS.items()
         )
         return f"[MOCK] Invented project context.\n\n{sections}"
+
+
+def _invented_usage(prompt: str, reply: str) -> TokenUsage:
+    # About four characters per token: enough to see the usage fields in a dry run
+    return TokenUsage(
+        input=len(prompt) // 4, cache_read=0, cache_write=0, output=len(reply) // 4
+    )
 
 
 def _raise_marked_error(user_message: str) -> None:

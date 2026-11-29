@@ -1,10 +1,13 @@
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 
 from opentelemetry import trace
+from structlog.contextvars import bound_contextvars
 
 from app.config import get_service_settings
 from app.config.logger import get_logger
+from app.config.pricing import PriceCatalog
 from app.config.tracing import get_tracer
 from app.context.estimation.estimation_system_prompt import (
     ACTIVE_PROMPT_VERSION,
@@ -18,6 +21,7 @@ from app.services.llm import (
     Message,
     build_adapter,
 )
+from app.services.llm.logged_adapter import LoggedAdapter
 
 logger = get_logger(__name__)
 settings = get_service_settings()
@@ -27,21 +31,32 @@ tracer = get_tracer(__name__)
 # from the main provider is reported instead of being retried on another provider.
 FALLBACK_ERRORS = (LLMRateLimited, LLMUnavailable)
 
-llm = build_adapter(
-    provider=settings.MAIN_LLM_PROVIDER,
-    model=settings.MAIN_LLM_MODEL,
-    api_key=settings.main_api_key.get_secret_value(),
-    max_output_tokens=settings.MAX_OUTPUT_TOKENS,
-    max_retries=settings.LLM_MAX_RETRIES,
+# Loaded at import too: the app doesn't start with a missing or invalid price file
+prices = PriceCatalog(settings.MODEL_PRICES_FILE)
+
+llm = LoggedAdapter(
+    build_adapter(
+        provider=settings.MAIN_LLM_PROVIDER,
+        model=settings.MAIN_LLM_MODEL,
+        api_key=settings.main_api_key.get_secret_value(),
+        max_output_tokens=settings.MAX_OUTPUT_TOKENS,
+        max_retries=settings.LLM_MAX_RETRIES,
+    ),
+    prices=prices,
+    fallback_used=False,
 )
 
 fallback_llm = (
-    build_adapter(
-        provider=settings.FALLBACK_LLM_PROVIDER,
-        model=settings.FALLBACK_LLM_MODEL,
-        api_key=settings.fallback_api_key.get_secret_value(),
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS,
-        max_retries=settings.LLM_MAX_RETRIES,
+    LoggedAdapter(
+        build_adapter(
+            provider=settings.FALLBACK_LLM_PROVIDER,
+            model=settings.FALLBACK_LLM_MODEL,
+            api_key=settings.fallback_api_key.get_secret_value(),
+            max_output_tokens=settings.MAX_OUTPUT_TOKENS,
+            max_retries=settings.LLM_MAX_RETRIES,
+        ),
+        prices=prices,
+        fallback_used=True,
     )
     if settings.FALLBACK_LLM_PROVIDER
     and settings.FALLBACK_LLM_MODEL
@@ -92,17 +107,23 @@ def render_estimation(estimate: EstimationOutputData) -> str:
 
 def log_fallback(exc: Exception) -> None:
     logger.warning(
-        "Main LLM (%s/%s) failed with %s; falling back to %s/%s",
-        llm.provider,
-        llm.model,
-        type(exc).__name__,
-        fallback_llm.provider,
-        fallback_llm.model,
+        "llm_fallback_triggered",
+        from_provider=llm.provider,
+        from_model=llm.model,
+        to_provider=fallback_llm.provider,
+        to_model=fallback_llm.model,
+        error_type=type(exc).__name__,
     )
 
 
 @tracer.chain
 async def generate_estimation(transcription: str) -> dict:
+    # Added to every log of this call
+    with bound_contextvars(operation="estimate", prompt_version=active_prompt.version):
+        return await _generate_estimation(transcription)
+
+
+async def _generate_estimation(transcription: str) -> dict:
     span = trace.get_current_span()
     span.set_attribute("system_prompt_version", active_prompt.version)
     system_prompt = build_system_prompt(active_prompt)
@@ -153,9 +174,10 @@ async def stream_with_fallback(
     route.provider, route.model, route.fallback_used = llm.provider, llm.model, False
     piece_sent = False
     try:
-        async for piece in llm.stream(system_prompt, messages):
-            piece_sent = True
-            yield piece
+        async with aclosing(llm.stream(system_prompt, messages)) as reply:
+            async for piece in reply:
+                piece_sent = True
+                yield piece
     except FALLBACK_ERRORS as exc:
         if piece_sent or fallback_llm is None:
             raise
@@ -163,15 +185,19 @@ async def stream_with_fallback(
         route.provider = fallback_llm.provider
         route.model = fallback_llm.model
         route.fallback_used = True
-        async for piece in fallback_llm.stream(system_prompt, messages):
-            yield piece
+        async with aclosing(fallback_llm.stream(system_prompt, messages)) as reply:
+            async for piece in reply:
+                yield piece
 
 
 async def stream_estimation_text(transcription: str) -> AsyncIterator[str]:
     """Stream the plain-text estimation reply piece by piece (see stream_with_fallback)."""
-    async for piece in stream_with_fallback(
-        build_system_prompt(active_prompt),
-        [{"role": "user", "content": transcription}],
-        StreamRoute(),
-    ):
-        yield piece
+    async with aclosing(
+        stream_with_fallback(
+            build_system_prompt(active_prompt),
+            [{"role": "user", "content": transcription}],
+            StreamRoute(),
+        )
+    ) as reply:
+        async for piece in reply:
+            yield piece

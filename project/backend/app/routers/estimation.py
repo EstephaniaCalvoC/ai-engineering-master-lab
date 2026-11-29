@@ -63,26 +63,36 @@ async def chat(
         error = _chat_error(exc)
         yield ServerSentEvent(event="error", data=error.model_dump())
     except Exception:
-        logger.exception("Unexpected error in the refinement chat")
+        logger.exception("chat_unexpected_error")
         error = ChatError(
             code="internal", message="Unexpected error. Please try again."
         )
         yield ServerSentEvent(event="error", data=error.model_dump())
 
 
+def _log_llm_error(log, operation: str, exc: LLMError) -> None:
+    # error_detail is removed unless content may be logged: it can quote the reply
+    log(
+        "llm_request_failed",
+        operation=operation,
+        error_type=type(exc).__name__,
+        error_detail=str(exc),
+    )
+
+
 def _chat_error(exc: LLMError) -> ChatError:
     if isinstance(exc, LLMRateLimited):
-        logger.warning("LLM rate limit exceeded in the chat: %s", exc)
+        _log_llm_error(logger.warning, "chat", exc)
         return ChatError(
             code="rate_limited",
             message="LLM provider rate limit exceeded. Please try again later.",
         )
     if isinstance(exc, LLMInvalidResponse):
-        logger.error("LLM returned an invalid chat reply: %s", exc)
+        _log_llm_error(logger.error, "chat", exc)
         return ChatError(
             code="invalid", message="LLM provider returned an invalid response."
         )
-    logger.error("LLM provider unavailable in the chat: %s", exc)
+    _log_llm_error(logger.error, "chat", exc)
     return ChatError(
         code="unavailable",
         message="LLM provider is currently unavailable. Please try again later.",
@@ -94,19 +104,19 @@ async def estimate(request: EstimationRequest):
     try:
         result = await generate_estimation(request.transcription)
     except LLMRateLimited as exc:
-        logger.warning("LLM rate limit exceeded: %s", exc)
+        _log_llm_error(logger.warning, "estimate", exc)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="LLM provider rate limit exceeded. Please try again later.",
         ) from exc
     except LLMUnavailable as exc:
-        logger.error("LLM provider unavailable: %s", exc)
+        _log_llm_error(logger.error, "estimate", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="LLM provider is currently unavailable. Please try again later.",
         ) from exc
     except LLMInvalidResponse as exc:
-        logger.error("LLM returned an invalid response: %s", exc)
+        _log_llm_error(logger.error, "estimate", exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="LLM provider returned an invalid response.",

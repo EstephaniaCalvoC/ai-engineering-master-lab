@@ -29,7 +29,7 @@ The code is split into layers, each with one responsibility:
 | Data contracts | `app/schemas/` | Request and response models. |
 | Reference data | `app/context/` | Versioned system prompts (`estimation_<version>.json`), each with its own examples, loaded into the prompt for CAG. |
 
-`app/config/` holds the centralized setup. `server.py` has `ServerSettings` (`APP_ENV`, `LOG_LEVEL`, `HOST`, `PORT`) and `service.py` has `ServiceSettings` (LLM provider, model, and API key settings). Use `get_server_settings()` and `get_service_settings()` to read them. `logger.py` configures logging from `LOG_LEVEL`. `app/main.py` is the entry point that creates the FastAPI app.
+`app/config/` holds the centralized setup. `server.py` has `ServerSettings` (`APP_ENV`, `LOG_LEVEL`, `HOST`, `PORT`) and `service.py` has `ServiceSettings` (LLM provider, model, and API key settings). Use `get_server_settings()` and `get_service_settings()` to read them. `logger.py` configures structured logging (see [Logging](#logging)), `models.py` lists the allowed models and `pricing.py` reads their prices. `app/middleware/` gives each request an ID. `app/main.py` is the entry point that creates the FastAPI app.
 
 The LLM service supports `anthropic` and `openai` as the main provider. It selects the provider from `MAIN_LLM_PROVIDER`, and settings reject any other value at startup. Each provider has an adapter in `app/services/llm/` that implements `stream(system_prompt, messages)`, which streams the reply to a conversation, and `generate(system_prompt, user_message, response_model)`, which returns an `LLMResult` whose `data` is an instance of `response_model`, so the service code does not depend on a specific SDK. The adapters ask the provider for structured output: Anthropic through `messages.parse` (sent as `output_config.format`, a JSON schema), OpenAI through `chat.completions.parse`. The reply is validated against the Pydantic model in `app/schemas/estimation.py` (`EstimationOutputData`: phases with tasks and hours, team, and duration in weeks). The plain-text `estimation` field is rendered from that structured estimate.
 
@@ -46,7 +46,11 @@ estimator-cag/
 │   │   ├── server.py         ← ServerSettings
 │   │   ├── service.py        ← ServiceSettings
 │   │   ├── tracing.py        ← TracingSettings and Arize AX OpenTelemetry setup
-│   │   └── logger.py         ← Logging setup
+│   │   ├── models.py         ← Allowed models per provider
+│   │   ├── pricing.py        ← Reads the model price file
+│   │   └── logger.py         ← structlog setup and content rules
+│   │
+│   ├── middleware/           ← request_context.py: request ID and request log
 │   │
 │   ├── routers/              ← HTTP endpoints (transport layer)
 │   │   ├── __init__.py
@@ -75,6 +79,8 @@ estimator-cag/
 │   │       ├── __init__.py
 │   │       ├── base.py       ← LLMAdapter and LLMResult
 │   │       ├── factory.py    ← Builds the adapter for a provider name
+│   │       ├── logged_adapter.py ← Logs one event per LLM call
+│   │       ├── cost.py       ← Cost of a call from its tokens and prices
 │   │       ├── anthropic_adapter.py
 │   │       ├── openai_adapter.py
 │   │       └── mock_adapter.py   ← Dry run: invented replies, no provider calls
@@ -86,6 +92,8 @@ estimator-cag/
 │       ├── estimation_system_prompt.py  ← SystemPrompt (JSON or markdown examples) and the example models
 │       └── refinement_prompt.py  ← RefinementPrompt (version and template)
 │
+├── config/
+│   └── model_prices.json     ← Model prices, mounted into the container
 ├── postman/                  ← Postman collection for manual calls
 │   └── estimate.postman_collection.json
 ├── tests/
@@ -140,7 +148,7 @@ The dry run listens on `http://127.0.0.1:8002`, so it doesn't collide with a nor
 
 [Docker Compose](../README.md#run-with-docker-compose-dry-run) also runs the backend as a dry run, on port 8002 inside its network.
 
-The command sets `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` for that run only. Your other settings still apply, including the transcription length limits.
+The command sets `APP_ENV=development`, `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` for that run only. Your other settings still apply, including the transcription length limits.
 
 Replies are random, follow the real formats and are marked `[MOCK]`. The refinement chat asks questions in the first round and writes the project context after your answer, or at once if the first round is the final one. `provider` is `mock`.
 
@@ -161,14 +169,15 @@ A dry run doesn't test the provider SDK calls, prompt quality or real response t
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `APP_ENV` | No | Runtime environment, such as `development` or `production`. Defaults to `development`. |
-| `LOG_LEVEL` | No | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. Defaults to `DEBUG`. |
+| `APP_ENV` | No | Runtime environment: `development` or `production`. Defaults to `production`, so set `development` for local work. |
+| `LOG_LEVEL` | No | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. Defaults to `INFO`. See [Logging](#logging). |
+| `MODEL_PRICES_FILE` | No | Path of the model price file. Defaults to `config/model_prices.json`. See [Models and prices](#models-and-prices). |
 | `BACKEND_API_KEY` | Yes | Key that clients send in the `X-API-Key` header (see [Authentication](#authentication)). At least 32 printable ASCII characters, no spaces. |
 | `MAIN_LLM_PROVIDER` | Yes | Main LLM provider to use: `anthropic`, `openai` or `mock` (see [Dry run](#dry-run-mock-llm)). |
-| `MAIN_LLM_MODEL` | Yes | Main model ID for the selected provider, such as `claude-sonnet-5-5` for Anthropic. |
+| `MAIN_LLM_MODEL` | Yes | Main model ID. Must be one of the [allowed models](#models-and-prices) of the provider. |
 | `MAIN_PROVIDER_API_KEY` | Unless the provider is `mock` | Name of the environment variable that holds the main provider's API key, such as `ANTHROPIC_API_KEY`. This is the name, not the key. |
 | `FALLBACK_LLM_PROVIDER` | No | Fallback LLM provider, used if the main provider fails: `anthropic` or `openai`. Leave empty to disable the fallback. |
-| `FALLBACK_LLM_MODEL` | If `FALLBACK_LLM_PROVIDER` is set | Model ID for the fallback provider, such as `gpt-4o` for OpenAI. |
+| `FALLBACK_LLM_MODEL` | If `FALLBACK_LLM_PROVIDER` is set | Model ID for the fallback provider, from its [allowed models](#models-and-prices). |
 | `FALLBACK_PROVIDER_API_KEY` | If `FALLBACK_LLM_PROVIDER` is set | Name of the environment variable that holds the fallback provider's API key, such as `OPENAI_API_KEY`. This is the name, not the key. |
 | `ANTHROPIC_API_KEY` | Only if referenced | API key value for Anthropic models. The app reads it through the name in `MAIN_PROVIDER_API_KEY` or `FALLBACK_PROVIDER_API_KEY`. |
 | `OPENAI_API_KEY` | Only if referenced | API key value for OpenAI models. The app reads it through the name in `MAIN_PROVIDER_API_KEY` or `FALLBACK_PROVIDER_API_KEY`. |
@@ -186,6 +195,60 @@ A dry run doesn't test the provider SDK calls, prompt quality or real response t
 | `ARIZE_COLLECTOR_ENDPOINT` | No | Arize OTLP gRPC collector endpoint. Defaults to US (`https://otlp.arize.com/v1`). |
 
 Each provider's API key lives in its own variable. `MAIN_PROVIDER_API_KEY` and `FALLBACK_PROVIDER_API_KEY` hold the name of that variable, so you can change providers without changing code. Never commit `.env`.
+
+### Models and prices
+
+| Provider | Allowed models |
+|----------|----------------|
+| `anthropic` | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5` |
+| `openai` | `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra` |
+
+Settings reject any other model at startup. The mock accepts any name. To add a model, add it to `app/config/models.py`, add its prices, and test it with its adapter.
+
+Prices are in `config/model_prices.json`, in USD per million tokens, with `input`, `cache_read`, `cache_write` and `output` for each model. The optional `long_context` rates replace them for a whole call whose total input, cached tokens included, is more than `above_input_tokens`. Cache writes use Anthropic's 5-minute rate and OpenAI's 30-minute rate. The prices were copied from the [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and [OpenAI](https://developers.openai.com/api/docs/pricing) pricing pages on 2026-11-29. They are standard rates, without batch, priority or regional adjustments, so check the provider's invoice for actual spend.
+
+**Changing a price:** edit the file and update `updated_at`. The app reads it again at the next LLM call, with no restart, and logs `model_prices_reloaded`. If the new content is invalid or the file is missing, the app keeps the last valid prices and logs `model_prices_reload_failed`. At startup, an invalid or missing file stops the app. The file must price every allowed model.
+
+**In containers:** the image doesn't include the file. Mount its folder, as Docker Compose does:
+
+```bash
+docker run -v "$PWD/config:/app/config:ro" ...
+```
+
+Changing it without a redeploy works only where you can edit the mounted folder while the container runs.
+
+### Logging
+
+Logs go to stdout through [structlog](https://www.structlog.org/), Uvicorn's included: readable lines when `APP_ENV=development`, one JSON object per line in production. Collecting and keeping them is up to the platform that runs the app.
+
+**Content rule:** prompts, transcriptions, replies and LLM error messages (which can quote them) are logged only with `APP_ENV=development` and `LOG_LEVEL=DEBUG`. In production they are never logged, even at `DEBUG`. Otherwise, tracebacks show exception types and code locations, without messages. Local variables are never logged. The `anthropic`, `openai` and HTTP library loggers stay at `WARNING` or higher, because their debug logs can include the whole request.
+
+This rule covers logs only. [Arize tracing](#environment-variables), when configured, does not hide prompts or replies. Set `TRACING_ENABLED=false` for confidential data until that is decided.
+
+**Request ID:** every response has an `X-Request-ID` header, and the logs of that request carry it as `request_id`. A client can send its own, which must be a UUID in the 36-character form. Any other value, including an empty or repeated header, gets `400` with `detail[].type` set to `invalid_request_id`. A `500` from an unhandled error has no header, but its logs keep the ID.
+
+| Event | Meaning |
+|-------|---------|
+| `request_completed` | A request ended: `method`, `path`, `status`, `duration_ms`. A stream is logged when it ends, and its `status` is `200` even if the LLM call failed. `/health` is logged at `DEBUG`. |
+| `llm_call_completed` | An LLM call succeeded. |
+| `llm_call_failed` | The provider returned an error or an unusable reply. Adds `error_type` and `http_status`. |
+| `llm_call_cancelled` | The reply wasn't read to the end: the client disconnected, or the app rejected a chat reply (look for `llm_request_failed` with the same `request_id`). |
+| `llm_call_content` | Prompt and reply, only when the content rule allows it. |
+| `llm_fallback_triggered` | The main provider failed and the fallback is about to be called. |
+| `llm_request_failed` | A request ended with an LLM error. |
+
+There is one `llm_call_*` event per call, so a request that uses the fallback has two. Their fields:
+
+| Field | Meaning |
+|-------|---------|
+| `request_id`, `operation`, `prompt_version` | The request, `estimate` or `chat`, and the system prompt version. |
+| `provider`, `model`, `fallback_used` | Who was called. `fallback_used` is `true` for calls to the fallback provider. |
+| `tokens_in`, `tokens_cache_read`, `tokens_cache_write`, `tokens_out` | Billed tokens. The three input counts don't overlap. `tokens_out` includes reasoning tokens. |
+| `cost_input_usd`, `cost_cache_read_usd`, `cost_cache_write_usd`, `cost_output_usd`, `cost_usd` | Estimated cost of each category, and the total. |
+| `latency_ms` | Duration of the call, including the SDK's retries, which aren't logged yet (AID-003). For a stream, it includes the time to deliver it. |
+| `cache_hit` | The provider read input from its prompt cache. |
+
+Unknown values are `null`, never zero. Usage is unknown for most failed or cancelled calls, even though the provider may bill them, so totals built from these logs can be lower than the invoice. In a dry run, token counts are invented and costs are `null`.
 
 ### Arize AX CLI (`ax`)
 

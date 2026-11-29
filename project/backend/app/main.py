@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from app.config import get_auth_settings, get_server_settings
 from app.config.logger import configure_logging, get_logger
 from app.config.tracing import configure_tracing, shutdown_tracing
+from app.middleware.request_context import RequestContextMiddleware
 
 settings = get_server_settings()
 configure_logging()
@@ -33,6 +34,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(RequestContextMiddleware)
+
 app.include_router(estimation.router)
 
 
@@ -43,7 +46,10 @@ async def health():
 
 if __name__ == "__main__":
     logger.info(
-        "Starting server on %s:%s (%s)", settings.HOST, settings.PORT, settings.APP_ENV
+        "server_starting",
+        host=settings.HOST,
+        port=settings.PORT,
+        app_env=settings.APP_ENV,
     )
     uvicorn.run(
         "app.main:app",

@@ -1,4 +1,7 @@
 from collections.abc import AsyncIterator
+from contextlib import aclosing
+
+from structlog.contextvars import bind_contextvars
 
 from app.config import get_service_settings
 from app.config.logger import get_logger
@@ -145,13 +148,17 @@ async def stream_refinement_chat(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
     with one ChatFinal event. Provider and parsing failures raise LLMError subclasses.
     """
     try:
-        async for event in _run_round(turn):
-            yield event
+        async with aclosing(_run_round(turn)) as events:
+            async for event in events:
+                yield event
     finally:
         turn.release()
 
 
 async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
+    # Added to every later log of this request. Not unbound: an async generator can be
+    # closed from another context, and the next request clears it.
+    bind_contextvars(operation="chat", prompt_version=active_prompt.version)
     session = turn.session
     round_number = session.completed_rounds + 1
     final_round = round_number >= get_service_settings().MAX_CLARIFICATION_ROUNDS
@@ -168,22 +175,24 @@ async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
     status: str | None = None
     body: list[str] = []
 
-    async for piece in stream_with_fallback(system_prompt, messages, route):
-        if status is None:
-            buffered += piece
-            parsed = parse_status_line(buffered, end_of_reply=False)
-            if parsed is None:
-                continue
-            # The text after the status line may already be in the buffer
-            status, piece = parsed
-            if final_round:
-                _require_context(status)
-        if not body:
-            # Blank lines between the status line and the text are not shown
-            piece = piece.lstrip()
-        if piece:
-            body.append(piece)
-            yield ChatDelta(text=piece)
+    # Closed on exit, so a rejected or abandoned reply is logged right away
+    async with aclosing(stream_with_fallback(system_prompt, messages, route)) as reply:
+        async for piece in reply:
+            if status is None:
+                buffered += piece
+                parsed = parse_status_line(buffered, end_of_reply=False)
+                if parsed is None:
+                    continue
+                # The text after the status line may already be in the buffer
+                status, piece = parsed
+                if final_round:
+                    _require_context(status)
+            if not body:
+                # Blank lines between the status line and the text are not shown
+                piece = piece.lstrip()
+            if piece:
+                body.append(piece)
+                yield ChatDelta(text=piece)
 
     if status is None:
         # The reply ended before a line break, so the whole buffer is the status line
@@ -209,15 +218,13 @@ async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
     session_store.save(session)
     # Released before the final event, so the client can send its answer right away
     turn.release()
-    # Logs the prompt version and route only, never the transcription or the reply
     logger.info(
-        "Refinement round finished: prompt_version=%s round=%s status=%s provider=%s model=%s fallback_used=%s",
-        active_prompt.version,
-        round_number,
-        status,
-        route.provider,
-        route.model,
-        route.fallback_used,
+        "refinement_round_finished",
+        round=round_number,
+        status=status,
+        provider=route.provider,
+        model=route.model,
+        fallback_used=route.fallback_used,
     )
     yield ChatFinal(
         session_id=session.id,

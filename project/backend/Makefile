@@ -2,8 +2,9 @@ PORT ?= 8002
 
 # Settings of the dry run. Shell variables take priority over the local settings file,
 # so these apply to this run only. The empty fallback turns off any configured one,
-# and tracing is off to keep invented replies out of Arize.
-DRY_RUN_ENV = MAIN_LLM_PROVIDER=mock \
+# and tracing is off to keep invented replies out of Arize. The mock needs APP_ENV=development.
+DRY_RUN_ENV = APP_ENV=development \
+	MAIN_LLM_PROVIDER=mock \
 	MAIN_LLM_MODEL=mock-1 \
 	FALLBACK_LLM_PROVIDER= \
 	TRACING_ENABLED=false

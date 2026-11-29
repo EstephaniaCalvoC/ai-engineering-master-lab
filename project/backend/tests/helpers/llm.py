@@ -76,7 +76,7 @@ class FakeAdapter(LLMAdapter):
             raise self.error
         return LLMResult(data=self.reply, model=self.model, provider=self.provider)
 
-    async def stream(self, system_prompt: str, messages: list[Message]):
+    async def stream(self, system_prompt: str, messages: list[Message], stats=None):
         self.stream_calls.append((system_prompt, messages))
         if self.error is not None:
             raise self.error

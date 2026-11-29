@@ -13,11 +13,17 @@ services:
     # the backend's `make dry-run`.
     environment:
       BACKEND_API_KEY: ${BACKEND_API_KEY:-}
+      # The default is production, where the mock is rejected
+      APP_ENV: development
       MAIN_LLM_PROVIDER: mock
       MAIN_LLM_MODEL: mock-1
       FALLBACK_LLM_PROVIDER: ""
       TRACING_ENABLED: "false"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    volumes:
+      # Model prices, read again when the file changes. The folder is mounted, not the
+      # file, because an editor that replaces the file would break a single-file mount.
+      - ./backend/config:/app/config:ro
     # No published port: only the frontend reaches the API, over the Compose network
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)"]

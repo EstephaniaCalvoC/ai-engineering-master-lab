@@ -17,7 +17,7 @@ def test_estimate_returns_structured_estimate_from_openai(
 ):
     client = make_client(
         MAIN_LLM_PROVIDER="openai",
-        MAIN_LLM_MODEL="gpt-4o",
+        MAIN_LLM_MODEL="gpt-6-luna",
         MAIN_PROVIDER_API_KEY="OPENAI_API_KEY",
     )
 
@@ -28,7 +28,7 @@ def test_estimate_returns_structured_estimate_from_openai(
     assert response.status_code == 200, response.text
     body = EstimationResponse.model_validate(response.json())
     assert body.provider == "openai"
-    assert body.model == "gpt-4o"
+    assert body.model == "gpt-6-luna"
     assert body.system_prompt_version
 
     assert body.estimation.startswith("## Estimate")

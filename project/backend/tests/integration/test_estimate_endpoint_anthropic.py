@@ -17,7 +17,7 @@ def test_estimate_returns_structured_estimate_from_anthropic(
 ):
     client = make_client(
         MAIN_LLM_PROVIDER="anthropic",
-        MAIN_LLM_MODEL="claude-haiku-4-5",
+        MAIN_LLM_MODEL="claude-haiku-5-5",
         MAIN_PROVIDER_API_KEY="ANTHROPIC_API_KEY",
     )
 
@@ -28,7 +28,7 @@ def test_estimate_returns_structured_estimate_from_anthropic(
     assert response.status_code == 200, response.text
     body = EstimationResponse.model_validate(response.json())
     assert body.provider == "anthropic"
-    assert body.model == "claude-haiku-4-5"
+    assert body.model == "claude-haiku-5-5"
     assert body.system_prompt_version
 
     assert body.estimation.startswith("## Estimate")

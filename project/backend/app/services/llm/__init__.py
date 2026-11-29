@@ -1,4 +1,10 @@
-from app.services.llm.base import LLMAdapter, LLMResult, Message
+from app.services.llm.base import (
+    LLMAdapter,
+    LLMResult,
+    Message,
+    StreamStats,
+    TokenUsage,
+)
 from app.services.llm.errors import (
     LLMError,
     LLMInvalidResponse,
@@ -15,5 +21,7 @@ __all__ = [
     "LLMResult",
     "LLMUnavailable",
     "Message",
+    "StreamStats",
+    "TokenUsage",
     "build_adapter",
 ]

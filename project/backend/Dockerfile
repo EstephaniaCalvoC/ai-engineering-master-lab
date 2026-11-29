@@ -23,6 +23,9 @@ RUN uv sync --locked --no-dev --no-install-project
 # Application code. Secrets are not copied: API keys come from the environment at run time.
 COPY app ./app
 
+# The model price file is not copied either, so a price change needs no new image. Mount its
+# folder at run time (-v ./config:/app/config:ro); the app doesn't start without it.
+
 USER app
 
 EXPOSE 8001

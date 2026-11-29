@@ -10,12 +10,27 @@ from app.services.llm.base import (
     LLMResult,
     Message,
     ModelT,
+    StreamStats,
+    TokenUsage,
 )
 from app.services.llm.errors import (
     LLMInvalidResponse,
     LLMRateLimited,
     LLMUnavailable,
 )
+
+
+def _usage(response) -> TokenUsage | None:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    # input_tokens already excludes the cached tokens. The cache counts can be None.
+    return TokenUsage(
+        input=usage.input_tokens,
+        cache_read=usage.cache_read_input_tokens or 0,
+        cache_write=usage.cache_creation_input_tokens or 0,
+        output=usage.output_tokens,
+    )
 
 
 class AnthropicAdapter(LLMAdapter):
@@ -63,9 +78,11 @@ class AnthropicAdapter(LLMAdapter):
             ) from exc
 
         # A reply cut off by max_tokens would be incomplete JSON; say so instead of a generic error
+        usage = _usage(response)
         if response.stop_reason == "max_tokens":
             raise LLMInvalidResponse(
-                "Anthropic reply was cut off at max_tokens; estimate is incomplete"
+                "Anthropic reply was cut off at max_tokens; estimate is incomplete",
+                usage=usage,
             )
         text_block = next(
             (block for block in response.content if block.type == "text"), None
@@ -74,12 +91,18 @@ class AnthropicAdapter(LLMAdapter):
         if parsed is None:
             raise LLMInvalidResponse(
                 f"Anthropic did not return a structured estimate "
-                f"(stop_reason={response.stop_reason})"
+                f"(stop_reason={response.stop_reason})",
+                usage=usage,
             )
-        return LLMResult(data=parsed, model=self.model, provider=self.provider)
+        return LLMResult(
+            data=parsed, model=self.model, provider=self.provider, usage=usage
+        )
 
     async def stream(
-        self, system_prompt: str, messages: list[Message]
+        self,
+        system_prompt: str,
+        messages: list[Message],
+        stats: StreamStats | None = None,
     ) -> AsyncIterator[str]:
         # Plain text, no schema: the caller collects the pieces and parses them itself.
         try:
@@ -101,8 +124,13 @@ class AnthropicAdapter(LLMAdapter):
         except anthropic.AnthropicError as exc:
             raise LLMUnavailable(f"Anthropic API error: {exc}") from exc
 
+        usage = _usage(final_message)
+        if stats is not None:
+            stats.usage = usage
+
         # The cut-off is only known from the final message, after the last piece was yielded
         if final_message.stop_reason == "max_tokens":
             raise LLMInvalidResponse(
-                "Anthropic reply was cut off at max_tokens; the stream is incomplete"
+                "Anthropic reply was cut off at max_tokens; the stream is incomplete",
+                usage=usage,
             )

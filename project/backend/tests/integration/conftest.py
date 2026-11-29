@@ -30,7 +30,7 @@ TEST_BACKEND_API_KEY = "integration-backend-key-" + "x" * 32
 # via `uv run --env-file tests/integration/.env.integration pytest tests/integration --run-integration`.
 DEFAULT_SERVICE_ENV: dict[str, str] = {
     "MAIN_LLM_PROVIDER": "openai",
-    "MAIN_LLM_MODEL": "gpt-4o",
+    "MAIN_LLM_MODEL": "gpt-6-luna",
     "MAIN_PROVIDER_API_KEY": "OPENAI_API_KEY",
     "BACKEND_API_KEY": TEST_BACKEND_API_KEY,
 }

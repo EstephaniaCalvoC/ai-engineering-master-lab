@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from typing import Generic, Literal, TypedDict, TypeVar
 
 from pydantic import BaseModel, ConfigDict
@@ -17,6 +18,25 @@ class Message(TypedDict):
     content: str
 
 
+@dataclass(frozen=True)
+class TokenUsage:
+    """Tokens billed for one call. The three input counts don't overlap, so their sum is
+    all the input. The output count includes reasoning tokens."""
+
+    # Input that was neither read from nor written to the provider's prompt cache
+    input: int
+    cache_read: int
+    cache_write: int
+    output: int
+
+
+@dataclass
+class StreamStats:
+    """What is only known once a stream ends. The adapter fills it in."""
+
+    usage: TokenUsage | None = None
+
+
 class LLMResult(BaseModel, Generic[ModelT]):
     # Immutable, so nothing downstream can change the reply after the adapter returns it.
     model_config = ConfigDict(frozen=True)
@@ -25,6 +45,7 @@ class LLMResult(BaseModel, Generic[ModelT]):
     data: ModelT
     model: str
     provider: str
+    usage: TokenUsage | None = None
 
 
 class LLMAdapter(ABC):
@@ -54,8 +75,15 @@ class LLMAdapter(ABC):
         when the provider call fails or returns an unusable reply."""
 
     @abstractmethod
-    def stream(self, system_prompt: str, messages: list[Message]) -> AsyncIterator[str]:
+    def stream(
+        self,
+        system_prompt: str,
+        messages: list[Message],
+        stats: StreamStats | None = None,
+    ) -> AsyncIterator[str]:
         """Send a system prompt and a conversation that ends with a user message, and
-        yield the plain-text reply in pieces as the provider produces them. Raises LLMRateLimited, LLMUnavailable, or
-        LLMInvalidResponse. Errors can arrive after some pieces were already yielded.
+        yield the plain-text reply in pieces as the provider produces them. Raises
+        LLMRateLimited, LLMUnavailable, or LLMInvalidResponse. Errors can arrive after
+        some pieces were already yielded. When given, `stats` gets the token usage, if
+        the provider reports it before the stream ends or fails.
         Implemented as an async generator in each subclass."""

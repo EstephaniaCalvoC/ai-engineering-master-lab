@@ -1,10 +1,13 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.config.env import ENV_FILE, ENV_VAR_NAME, read_env_var
+from app.config.models import ALLOWED_MODELS
+from app.config.pricing import DEFAULT_PRICES_FILE
 from app.config.server import get_server_settings
 
 # Providers the service has an adapter for. Keep in sync with app/services/llm/factory.py.
@@ -46,6 +49,9 @@ class ServiceSettings(BaseSettings):
     # Number of automatic retries the provider SDK performs on transient errors (429, 5xx, timeouts).
     LLM_MAX_RETRIES: int = Field(default=2, ge=0)
 
+    # JSON file with the price of each allowed model, read again when it changes
+    MODEL_PRICES_FILE: Path = DEFAULT_PRICES_FILE
+
     _main_api_key: SecretStr = PrivateAttr()
     _fallback_api_key: SecretStr | None = PrivateAttr(default=None)
 
@@ -77,6 +83,29 @@ class ServiceSettings(BaseSettings):
             raise ValueError(
                 "MIN_TRANSCRIPTION_LENGTH must not be greater than MAX_TRANSCRIPTION_LENGTH"
             )
+        return self
+
+    @field_validator("MODEL_PRICES_FILE", mode="before")
+    @classmethod
+    def empty_to_default(cls, value):
+        return DEFAULT_PRICES_FILE if value == "" else value
+
+    @model_validator(mode="after")
+    def validate_models(self):
+        # The mock calls no provider, so any model name works for it
+        for field, provider, model in (
+            ("MAIN_LLM_MODEL", self.MAIN_LLM_PROVIDER, self.MAIN_LLM_MODEL),
+            (
+                "FALLBACK_LLM_MODEL",
+                self.FALLBACK_LLM_PROVIDER,
+                self.FALLBACK_LLM_MODEL,
+            ),
+        ):
+            allowed = ALLOWED_MODELS.get(provider)
+            if allowed and model and model not in allowed:
+                raise ValueError(
+                    f"{field} must be one of {', '.join(allowed)} for {provider}"
+                )
         return self
 
     @model_validator(mode="after")

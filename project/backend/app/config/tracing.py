@@ -63,10 +63,12 @@ def configure_tracing() -> TracerProvider | None:
     settings = get_tracing_settings()
     if not settings.is_configured:
         logger.debug(
-            "Arize tracing not configured (TRACING_ENABLED=%s, space_id_set=%s, api_key_set=%s)",
-            settings.TRACING_ENABLED,
-            bool(settings.ARIZE_SPACE_ID),
-            bool(settings.ARIZE_API_KEY and settings.ARIZE_API_KEY.get_secret_value()),
+            "tracing_not_configured",
+            tracing_enabled=settings.TRACING_ENABLED,
+            space_id_set=bool(settings.ARIZE_SPACE_ID),
+            api_key_set=bool(
+                settings.ARIZE_API_KEY and settings.ARIZE_API_KEY.get_secret_value()
+            ),
         )
         return None
 
@@ -84,9 +86,9 @@ def configure_tracing() -> TracerProvider | None:
 
     _tracer_provider = tracer_provider
     logger.info(
-        "Arize AX tracing configured for project '%s' (%s)",
-        settings.ARIZE_PROJECT_NAME,
-        settings.ARIZE_COLLECTOR_ENDPOINT,
+        "tracing_configured",
+        project=settings.ARIZE_PROJECT_NAME,
+        endpoint=settings.ARIZE_COLLECTOR_ENDPOINT,
     )
     return tracer_provider
 

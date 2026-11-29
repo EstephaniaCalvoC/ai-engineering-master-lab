@@ -2,6 +2,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import ServiceSettings, get_service_settings
+from app.config.models import ALLOWED_MODELS
+from app.config.pricing import DEFAULT_PRICES_FILE
 
 
 def test_main_llm_provider_and_model_are_required():
@@ -21,6 +23,8 @@ def test_real_main_provider_requires_a_key_reference(main_llm, monkeypatch):
 
 @pytest.fixture
 def mock_llm(monkeypatch):
+    # The default is production, where the mock is rejected
+    monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("MAIN_LLM_PROVIDER", "mock")
     monkeypatch.setenv("MAIN_LLM_MODEL", "mock-1")
 
@@ -41,7 +45,7 @@ def test_mock_provider_does_not_read_a_leftover_key_reference(mock_llm, monkeypa
 
 def test_mock_provider_rejects_a_fallback(mock_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")
     monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
 
     with pytest.raises(ValidationError, match="FALLBACK_LLM_PROVIDER must be empty"):
@@ -137,7 +141,7 @@ def test_fallback_provider_requires_fallback_model(main_llm, monkeypatch):
 
 def test_fallback_provider_requires_fallback_key_reference(main_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")
 
     with pytest.raises(ValidationError, match="FALLBACK_PROVIDER_API_KEY is required"):
         ServiceSettings()
@@ -145,20 +149,20 @@ def test_fallback_provider_requires_fallback_key_reference(main_llm, monkeypatch
 
 def test_fallback_provider_and_model_together_are_accepted(main_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")
     monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
     monkeypatch.setenv("TEST_FALLBACK_API_KEY", "sk-test-fallback")
 
     settings = ServiceSettings()
 
     assert settings.FALLBACK_LLM_PROVIDER == "openai"
-    assert settings.FALLBACK_LLM_MODEL == "gpt-4o"
+    assert settings.FALLBACK_LLM_MODEL == "gpt-6.2-sol"
     assert settings.fallback_api_key.get_secret_value() == "sk-test-fallback"
 
 
 def test_fallback_key_reference_to_unset_variable_is_rejected(main_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
-    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")
     monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
 
     with pytest.raises(
@@ -262,9 +266,17 @@ def test_max_output_tokens_above_16000_or_not_positive_is_rejected(
     assert {error["loc"][0] for error in exc.value.errors()} == {"MAX_OUTPUT_TOKENS"}
 
 
-@pytest.mark.parametrize("provider", ["anthropic", "openai"])
-def test_supported_main_providers_are_accepted(main_llm, monkeypatch, provider):
+@pytest.mark.parametrize(
+    "provider, model",
+    [
+        (provider, model)
+        for provider, models in ALLOWED_MODELS.items()
+        for model in models
+    ],
+)
+def test_every_allowed_model_is_accepted(main_llm, monkeypatch, provider, model):
     monkeypatch.setenv("MAIN_LLM_PROVIDER", provider)
+    monkeypatch.setenv("MAIN_LLM_MODEL", model)
 
     assert ServiceSettings().MAIN_LLM_PROVIDER == provider
 
@@ -311,3 +323,38 @@ def test_negative_llm_max_retries_is_rejected(main_llm, monkeypatch):
         ServiceSettings()
 
     assert {error["loc"][0] for error in exc.value.errors()} == {"LLM_MAX_RETRIES"}
+
+
+@pytest.mark.parametrize(
+    "provider, model",
+    [
+        ("anthropic", "claude-haiku-4-5"),
+        ("anthropic", "gpt-6.2-sol"),
+        ("openai", "gpt-4o"),
+        ("openai", "claude-sonnet-5-5"),
+    ],
+)
+def test_main_model_outside_the_allowed_list_is_rejected(
+    main_llm, monkeypatch, provider, model
+):
+    monkeypatch.setenv("MAIN_LLM_PROVIDER", provider)
+    monkeypatch.setenv("MAIN_LLM_MODEL", model)
+
+    with pytest.raises(ValidationError, match="MAIN_LLM_MODEL must be one of"):
+        ServiceSettings()
+
+
+def test_fallback_model_outside_the_allowed_list_is_rejected(main_llm, monkeypatch):
+    monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
+    monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-4o")
+    monkeypatch.setenv("FALLBACK_PROVIDER_API_KEY", "TEST_FALLBACK_API_KEY")
+    monkeypatch.setenv("TEST_FALLBACK_API_KEY", "sk-test-fallback")
+
+    with pytest.raises(ValidationError, match="FALLBACK_LLM_MODEL must be one of"):
+        ServiceSettings()
+
+
+def test_price_file_defaults_to_the_repo_file(main_llm, monkeypatch):
+    assert ServiceSettings().MODEL_PRICES_FILE == DEFAULT_PRICES_FILE
+    monkeypatch.setenv("MODEL_PRICES_FILE", "")
+    assert ServiceSettings().MODEL_PRICES_FILE == DEFAULT_PRICES_FILE
