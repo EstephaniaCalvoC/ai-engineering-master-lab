@@ -54,7 +54,7 @@ This file lists each place where the build differs from the exercise text, with 
 ### 6. Chat is a refinement loop, and the estimate uses only the refined context
 
 - **Exercise:** the user can ask several questions in a row, and the conversation stays on screen. A pasted transcript gets an estimate.
-- **We do:** the chat is a refinement conversation. The model asks clarifying questions for information the transcript is missing, and when it has enough, it closes the loop by writing the refined project context. The loop is capped at 3 rounds (D5). The user reviews the context and presses `Create estimate`. The estimate is built from the refined context alone; the chat history does not reach it (D9).
+- **We do:** the chat is a refinement conversation. The model asks clarifying questions for information the transcript is missing, and when it has enough, it closes the loop by writing the refined project context. The backend keeps the conversation and sends all of it to the model on each round; the frontend sends only the new message with a session ID (D5). The loop is capped at 3 rounds, counted by the backend. The user reviews the context and presses `Create estimate`. The estimate is built from the refined context alone; the chat history does not reach it (D9).
 - **Why:** a refinement chat is a real use of a chat, and it is the way to get a clear context for the estimate. A single reviewed input makes the estimate consistent and auditable, and the transcript itself is never edited.
 - **Effect:** the conversation stays on screen, and a transcript gets an estimate after the refinement step, not directly. The chat does not answer free questions about the estimate; it only refines the project context.
 
@@ -75,5 +75,6 @@ This file lists each place where the build differs from the exercise text, with 
 ### 9. Additions beyond the exercise
 
 - **Refinement loop and `Create estimate` step** (S3-017 to S3-019, S3-011, S3-027). This is the core of the chat, so it is no longer a cut candidate.
-- **Round cap and combined length limit** for the refinement loop (S3-018).
+- **Server-side chat sessions** (S3-018, D11). The exercise keeps the history in `st.session_state`. The frontend still does, to show it, but the copy the model receives is kept by the backend. It is held in memory, so a backend restart ends open conversations.
+- **Round cap and length limit** for the refinement loop (S3-018). The limit covers the transcript and all the user's answers.
 - **Editable estimate and JSON export** (S3-011 to S3-013). These are not required by the exercise and are the first candidates to cut if the Monday deadline is tight.

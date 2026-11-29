@@ -2,6 +2,8 @@
 
 > Superseded by the split backlogs: [s3_config_backlog.md](s3_config_backlog.md), [backend/s3_backend_backlog.md](backend/s3_backend_backlog.md) and [frontend/s3_frontend_backlog.md](frontend/s3_frontend_backlog.md). Kept until they are checked against each other; not updated any more.
 
+**Superseded:** kept for history. The current plan is [s3_config_backlog.md](s3_config_backlog.md) and the two side backlogs. Where this file differs, such as the stateless chat in D5, they win.
+
 Scope: split project with `frontend/` (Streamlit) and `backend/` (FastAPI, renamed from `estimator-cag/`), plus streaming, an editable estimate and clarification questions.
 Source: `s3_exercise.txt` (Exercise 3, Conversational Interface Wrapper). Deadline: Monday, November 30.
 
