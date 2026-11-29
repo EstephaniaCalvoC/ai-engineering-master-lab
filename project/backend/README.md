@@ -116,7 +116,7 @@ Requirements:
 - [uv](https://docs.astral.sh/uv/)
 
 ```bash
-# 1. Create your local env file and add your API key(s)
+# 1. Create your local env file, then add your provider API key(s) and BACKEND_API_KEY
 cp .env.example .env
 
 # 2. Install dependencies
@@ -130,7 +130,7 @@ The server runs at `http://127.0.0.1:8001`. Open `http://127.0.0.1:8001/docs` fo
 
 ### Dry run (mock LLM)
 
-To try the API or the frontend at no cost, run the server with the mock provider. It needs `make` and no API key:
+To try the API or the frontend at no cost, run the server with the mock provider. It needs `make` and no provider API key. `BACKEND_API_KEY` is still required (see [Authentication](#authentication)):
 
 ```bash
 make dry-run            # or: make dry-run PORT=9000
@@ -163,6 +163,7 @@ A dry run doesn't test the provider SDK calls, prompt quality or real response t
 |----------|----------|-------------|
 | `APP_ENV` | No | Runtime environment, such as `development` or `production`. Defaults to `development`. |
 | `LOG_LEVEL` | No | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. Defaults to `DEBUG`. |
+| `BACKEND_API_KEY` | Yes | Key that clients send in the `X-API-Key` header (see [Authentication](#authentication)). At least 32 printable ASCII characters, no spaces. |
 | `MAIN_LLM_PROVIDER` | Yes | Main LLM provider to use: `anthropic`, `openai` or `mock` (see [Dry run](#dry-run-mock-llm)). |
 | `MAIN_LLM_MODEL` | Yes | Main model ID for the selected provider, such as `claude-sonnet-5-5` for Anthropic. |
 | `MAIN_PROVIDER_API_KEY` | Unless the provider is `mock` | Name of the environment variable that holds the main provider's API key, such as `ANTHROPIC_API_KEY`. This is the name, not the key. |
@@ -198,6 +199,20 @@ uv tool install arize-ax-cli --python 3.11 --with "arize<8.65.0" --force
 
 ## API
 
+### Authentication
+
+Every `/api/v1` route needs the `X-API-Key` header with the value of `BACKEND_API_KEY`. A missing or wrong key gets `401`, with `detail[].type` set to `unauthorized`. `/health`, `/docs` and `/openapi.json` need no key. The server doesn't start without a valid key. To call the API from `/docs`, use its **Authorize** button.
+
+Generate a key with:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+The frontend must use the same value. To change the key, update both and restart both. One shared key protects the service but doesn't tell clients apart, and over plain HTTP it can be intercepted, so use TLS on any untrusted network.
+
+### Endpoints
+
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/estimate` | Takes the project transcription (`transcription`, within `MIN_TRANSCRIPTION_LENGTH` and `MAX_TRANSCRIPTION_LENGTH`, by default 100 to 20,000 characters) and returns the estimation as text (`estimation`), the same estimate as structured data (`estimation_output_data`: `phases` with their `tasks` and `hours`, `total_hours`, `team`, `duration`), the provider and model used, the system prompt version (`system_prompt_version`) that produced it, and `fallback_used` (`true` when the main provider failed with a rate-limit or availability error and the fallback provider handled the request). |
@@ -210,20 +225,21 @@ The backend keeps each conversation and sends all of it to the model on every ro
 
 A round is saved only if it succeeds, so after an `error` event the same request can be sent again. A round that cannot start gets an HTTP error whose `detail[].type` is `too_short`, `too_long`, `invalid_round` or `extra_forbidden` (422), `session_not_found` (404), or `session_closed` or `session_busy` (409).
 
-Sessions are kept in memory: they expire one hour after their last successful round, at most 100 are kept, and a restart drops them. Run a single server process; several workers or instances need a shared store. Anyone with a `session_id` can continue that conversation, and anyone who can reach the API can create sessions, so add authentication before exposing it.
+Sessions are kept in memory: they expire one hour after their last successful round, at most 100 are kept, and a restart drops them. Run a single server process; several workers or instances need a shared store. Sessions aren't tied to a client: anyone who has the API key and a `session_id` can continue that conversation. Session IDs are random and hard to guess.
 
 Example estimate request:
 
 ```bash
 curl -X POST http://127.0.0.1:8001/api/v1/estimate \
   -H 'Content-Type: application/json' \
+  -H "X-API-Key: $BACKEND_API_KEY" \
   -d '{"transcription": "<at least 100 characters describing the project>"}'
 ```
 
 ## Debugging and manual testing
 
 - **VS Code debugger:** the launch configuration `Estimator: debug /estimate` is in the repository's `.vscode/launch.json`. Open the Run and Debug panel, pick that configuration, and press F5. It runs uvicorn on port 8001 with the project's `.venv`, without `--reload`, so breakpoints stay attached.
-- **Postman:** import `postman/estimate.postman_collection.json` into Postman. It contains one request, `Estimate project`, which posts a sample transcription to `{{base_url}}/api/v1/estimate`. Change `base_url` to `http://127.0.0.1:8001` if `localhost` doesn't connect.
+- **Postman:** import `postman/estimate.postman_collection.json` into Postman. It contains one request, `Estimate project`, which posts a sample transcription to `{{base_url}}/api/v1/estimate`. Set the `api_key` collection variable to your `BACKEND_API_KEY`, and don't save it into the committed file. Change `base_url` to `http://127.0.0.1:8001` if `localhost` doesn't connect.
 
 ## Tests
 

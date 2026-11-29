@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.config.logger import get_logger
+from app.routers.auth import require_api_key
 from app.schemas.chat import ChatDelta, ChatError, ChatRequest
 from app.schemas.estimation import EstimationRequest, EstimationResponse
 from app.services.estimation import generate_estimation
@@ -23,7 +24,11 @@ from app.services.refinement import (
 
 logger = get_logger(__name__)
 
-router = APIRouter(prefix="/api/v1", tags=["estimation"])
+# Authentication is set on the router, so every route added to it is protected. It runs
+# before the route's own dependencies, such as chat_turn.
+router = APIRouter(
+    prefix="/api/v1", tags=["estimation"], dependencies=[Depends(require_api_key)]
+)
 
 
 # A dependency runs before the stream starts, so it can still answer with an HTTP status.

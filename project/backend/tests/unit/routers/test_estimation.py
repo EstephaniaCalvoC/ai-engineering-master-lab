@@ -11,7 +11,7 @@ from tests.helpers.llm import sample_estimate
 
 
 def test_estimate_endpoint_returns_estimation_and_structured_estimate(
-    main_llm, monkeypatch
+    main_llm, auth_headers, monkeypatch
 ):
     import app.routers.estimation as router_module
 
@@ -29,7 +29,7 @@ def test_estimate_endpoint_returns_estimation_and_structured_estimate(
 
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post("/api/v1/estimate", json={"transcription": "A" * 120})
 
     assert response.status_code == 200
@@ -51,14 +51,16 @@ def test_estimate_endpoint_returns_estimation_and_structured_estimate(
     }
 
 
-def test_estimate_endpoint_rejects_oversized_transcription(main_llm, monkeypatch):
+def test_estimate_endpoint_rejects_oversized_transcription(
+    main_llm, auth_headers, monkeypatch
+):
     monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "500")
     # Settings are cached on first use, so clear the cache after changing the limit
     get_service_settings.cache_clear()
 
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post(
         "/api/v1/estimate",
         json={"transcription": "A" * 501},
@@ -67,19 +69,19 @@ def test_estimate_endpoint_rejects_oversized_transcription(main_llm, monkeypatch
     assert response.status_code == 422
 
 
-def test_estimate_endpoint_rejects_short_transcription(main_llm):
+def test_estimate_endpoint_rejects_short_transcription(main_llm, auth_headers):
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post("/api/v1/estimate", json={"transcription": "too short"})
 
     assert response.status_code == 422
 
 
-def test_estimate_endpoint_rejects_empty_transcription(main_llm):
+def test_estimate_endpoint_rejects_empty_transcription(main_llm, auth_headers):
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post("/api/v1/estimate", json={"transcription": ""})
 
     assert response.status_code == 422
@@ -94,7 +96,7 @@ def test_estimate_endpoint_rejects_empty_transcription(main_llm):
     ],
 )
 def test_estimate_endpoint_maps_llm_errors_to_http_status(
-    main_llm, monkeypatch, error, expected_status
+    main_llm, auth_headers, monkeypatch, error, expected_status
 ):
     import app.routers.estimation as router_module
 
@@ -105,7 +107,7 @@ def test_estimate_endpoint_maps_llm_errors_to_http_status(
 
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post("/api/v1/estimate", json={"transcription": "A" * 120})
 
     assert response.status_code == expected_status

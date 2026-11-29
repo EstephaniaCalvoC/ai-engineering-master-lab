@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 
-from app.config import get_server_settings
+from app.config import get_auth_settings, get_server_settings
 from app.config.logger import configure_logging, get_logger
 from app.config.tracing import configure_tracing, shutdown_tracing
 
@@ -20,6 +20,8 @@ from app.routers import estimation
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # Fail at startup, not on the first request, when the API key is missing or weak
+    get_auth_settings()
     yield
     shutdown_tracing()
 

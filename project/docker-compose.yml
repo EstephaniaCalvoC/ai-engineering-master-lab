@@ -1,14 +1,18 @@
 # Run the app from this folder (project/): make dry-run
 # Then open http://localhost:8501
 #
-# Dry run only: the backend uses the mock LLM, so it calls no provider and needs no API key.
-# Switch to a real provider only after authentication and the security items are done (SEC-002).
+# Dry run only: the backend uses the mock LLM, so it calls no provider and needs no provider
+# API key. Both services need the same BACKEND_API_KEY: `make dry-run` generates one if the
+# shell has none. With plain `docker compose up`, set it yourself, or the backend won't start.
+# Switch to a real provider only after the remaining security items are done (S3-028).
 services:
   backend:
     build:
       context: ./backend
-    # No env_file on purpose: no API keys enter the container. Same settings as `make dry-run`.
+    # No env_file on purpose: no provider API keys enter the container. Same mock settings as
+    # the backend's `make dry-run`.
     environment:
+      BACKEND_API_KEY: ${BACKEND_API_KEY:-}
       MAIN_LLM_PROVIDER: mock
       MAIN_LLM_MODEL: mock-1
       FALLBACK_LLM_PROVIDER: ""
@@ -29,8 +33,10 @@ services:
     environment:
       # "backend" is the service name above, which Compose resolves on its network
       API_BASE_URL: http://backend:8002
+      BACKEND_API_KEY: ${BACKEND_API_KEY:-}
     ports:
-      # Bound to localhost only: the app has no authentication yet
+      # Bound to localhost only: the app has no login, and it adds the backend key itself,
+      # so anyone who can open it can use the backend (SEC-006)
       - "127.0.0.1:8501:8501"
     depends_on:
       backend:

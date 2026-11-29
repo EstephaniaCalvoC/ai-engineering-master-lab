@@ -5,15 +5,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import (
+    AuthSettings,
     ServerSettings,
     ServiceSettings,
+    get_auth_settings,
     get_server_settings,
     get_service_settings,
     get_tracing_settings,
 )
 from app.config.tracing import configure_tracing, shutdown_tracing
 
-GETTERS = (get_server_settings, get_service_settings, get_tracing_settings)
+GETTERS = (
+    get_auth_settings,
+    get_server_settings,
+    get_service_settings,
+    get_tracing_settings,
+)
+
+# A fake key: it only protects the in-process test app
+TEST_BACKEND_API_KEY = "integration-backend-key-" + "x" * 32
 
 # Default non-secret service settings used by make_client() when a test does not override them.
 # API keys (e.g. OPENAI_API_KEY, ANTHROPIC_API_KEY) come from tests/integration/.env.integration
@@ -22,6 +32,7 @@ DEFAULT_SERVICE_ENV: dict[str, str] = {
     "MAIN_LLM_PROVIDER": "openai",
     "MAIN_LLM_MODEL": "gpt-4o",
     "MAIN_PROVIDER_API_KEY": "OPENAI_API_KEY",
+    "BACKEND_API_KEY": TEST_BACKEND_API_KEY,
 }
 
 SAMPLE_TRANSCRIPT = """
@@ -41,7 +52,11 @@ def sample_transcript() -> str:
 
 
 def _clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (*ServerSettings.model_fields, *ServiceSettings.model_fields):
+    for name in (
+        *AuthSettings.model_fields,
+        *ServerSettings.model_fields,
+        *ServiceSettings.model_fields,
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -103,6 +118,6 @@ def make_client(monkeypatch):
 
         from app.main import app
 
-        return TestClient(app)
+        return TestClient(app, headers={"X-API-Key": TEST_BACKEND_API_KEY})
 
     return _make_client

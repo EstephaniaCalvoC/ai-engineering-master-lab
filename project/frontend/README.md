@@ -1,6 +1,8 @@
 # Estimator frontend
 
-A Streamlit chat for the software estimator. It talks to the backend over HTTP and needs no provider API keys.
+A Streamlit chat for the software estimator. It talks to the backend over HTTP and needs no provider API keys. It does need the backend's own key, `BACKEND_API_KEY`.
+
+**Don't expose this app beyond your own machine.** It has no login, and it adds the backend key itself, so anyone who can open it can use the backend (SEC-006).
 
 ## What this version does
 
@@ -21,20 +23,29 @@ To run the frontend alone, start the backend first (see `../backend/README.md`).
 
 ```bash
 uv sync
-uv run streamlit run streamlit_app.py
+uv run streamlit run streamlit_app.py --server.address=127.0.0.1
 ```
 
 The app opens at http://localhost:8501.
 
-The backend URL defaults to `http://localhost:8001`. To change it, copy `.env.example` to `.env` and edit `API_BASE_URL`. A variable set in the shell takes priority over `.env`. The backend's `make dry-run` uses port 8002:
+### Settings
+
+Copy `.env.example` to `.env` and fill it in. A variable set in the shell takes priority over `.env`.
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `BACKEND_API_KEY` | Yes | The same value as the backend's `BACKEND_API_KEY`. The app sends it in the `X-API-Key` header, and stops with an error if it is missing or invalid. |
+| `API_BASE_URL` | No | Backend URL. Defaults to `http://localhost:8001`. |
+
+The backend's `make dry-run` uses port 8002:
 
 ```bash
-API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py
+API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py --server.address=127.0.0.1
 ```
 
 ### Container
 
-The `Dockerfile` copies only `streamlit_app.py` and `api_client.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002`.
+The `Dockerfile` copies only `streamlit_app.py` and `api_client.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
 
 ## Test
 

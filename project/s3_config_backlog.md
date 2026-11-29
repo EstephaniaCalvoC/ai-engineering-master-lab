@@ -43,7 +43,7 @@ Both sides build against this. If it changes, update this section first.
 ## P1: Run method (compose and Makefile)
 
 - S3-026: [ ] Compose and Makefile. Done: `project/docker-compose.yml` with `frontend` and `backend`, as a dry run (D8): `API_BASE_URL=http://backend:8002`, only the frontend port published, on `127.0.0.1`. Also done: `project/Makefile` with `dry-run`, `down` and `logs`. Pending: a `test` target (the images hold no tests, so decide how it runs).
-- S3-028: [ ] Switch Compose to a real provider, only after SEC-002 and the other security items: add the backend's `env_file` (`backend/.env`), remove the mock settings, and move the backend and `API_BASE_URL` to the real port (8001).
+- S3-028: [ ] Switch Compose to a real provider, only after SEC-002, FRT-005 and the other security items (keep the frontend on `127.0.0.1` until SEC-006 is done): add the backend's `env_file` (`backend/.env`), remove the mock settings, and move the backend and `API_BASE_URL` to the real port (8001).
 - S3-023: [ ] Document the compose run path in the README (`make up`, `make down`, `make logs`) as the main way to run the app. Keep the local `uv run` commands for development. The per-side README items are S3-023-B and S3-023-F.
 
 ## P3: Later

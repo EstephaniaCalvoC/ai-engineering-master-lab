@@ -10,9 +10,21 @@ from api_client import ChatClientError, ChatStream
 
 load_dotenv(Path(__file__).with_name(".env"))
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
+# Secret: never show it, log it or put it in st.session_state
+BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "").strip()
 
 st.set_page_config(page_title="Software Estimator")
 st.title("Software Estimator")
+
+# The backend only accepts printable ASCII keys, and other text cannot go in a header
+if not (
+    BACKEND_API_KEY and BACKEND_API_KEY.isascii() and BACKEND_API_KEY.isprintable()
+):
+    st.error(
+        "BACKEND_API_KEY is missing or invalid. Set it to the backend's key and "
+        "restart the app."
+    )
+    st.stop()
 
 # messages: what is shown on screen. The backend keeps the conversation itself, under
 # session_id, which is None until the first reply arrives.
@@ -39,7 +51,9 @@ if prompt := st.chat_input(placeholder, disabled=st.session_state.context_ready)
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    stream = ChatStream(API_BASE_URL, prompt, st.session_state.session_id)
+    stream = ChatStream(
+        API_BASE_URL, prompt, st.session_state.session_id, api_key=BACKEND_API_KEY
+    )
 
     with st.chat_message("assistant"):
         try:

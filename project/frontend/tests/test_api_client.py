@@ -5,6 +5,8 @@ import pytest
 
 from api_client import ChatClientError, ChatStream, parse_sse
 
+API_KEY = "test-backend-key-" + "x" * 32
+
 
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
@@ -14,7 +16,7 @@ def make_stream(status_code: int = 200, **response_kwargs) -> ChatStream:
     transport = httpx.MockTransport(
         lambda request: httpx.Response(status_code, **response_kwargs)
     )
-    return ChatStream("http://test", "transcript", transport=transport)
+    return ChatStream("http://test", "transcript", transport=transport, api_key=API_KEY)
 
 
 @pytest.mark.parametrize(
@@ -31,7 +33,8 @@ def test_stream_sends_only_the_new_message(session_id, body):
         sent.append(json.loads(request.content))
         return httpx.Response(200, text=sse("final", {"status": "questions"}))
 
-    list(ChatStream("http://test", "hello", session_id, httpx.MockTransport(handle)))
+    transport = httpx.MockTransport(handle)
+    list(ChatStream("http://test", "hello", session_id, transport, api_key=API_KEY))
 
     assert sent == [body]
 
@@ -102,8 +105,35 @@ def test_connection_failure_raises():
         raise httpx.ConnectError("refused", request=request)
 
     stream = ChatStream(
-        "http://test", "transcript", transport=httpx.MockTransport(refuse)
+        "http://test",
+        "transcript",
+        transport=httpx.MockTransport(refuse),
+        api_key=API_KEY,
     )
 
     with pytest.raises(ChatClientError, match="Could not reach"):
         list(stream)
+
+
+def test_stream_sends_the_api_key_header():
+    sent = []
+
+    def handle(request):
+        sent.append(request.headers["X-API-Key"])
+        return httpx.Response(200, text=sse("final", {"status": "questions"}))
+
+    transport = httpx.MockTransport(handle)
+    list(ChatStream("http://test", "hello", transport=transport, api_key=API_KEY))
+
+    assert sent == [API_KEY]
+
+
+def test_rejected_key_gives_a_clear_message_without_the_key():
+    # Even if the reply echoed the key, the message is fixed text
+    stream = make_stream(401, json={"detail": [{"type": "x", "msg": API_KEY}]})
+
+    with pytest.raises(ChatClientError, match="BACKEND_API_KEY") as caught:
+        list(stream)
+
+    assert caught.value.code == "unauthorized"
+    assert API_KEY not in str(caught.value)

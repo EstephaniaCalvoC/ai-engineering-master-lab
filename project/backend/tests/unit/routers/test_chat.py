@@ -30,20 +30,23 @@ def fake_chat(*items):
     return fake
 
 
-def post_chat(monkeypatch, *items):
+def post_chat(monkeypatch, auth_headers, *items):
     import app.routers.estimation as router_module
 
     monkeypatch.setattr(router_module, "stream_refinement_chat", fake_chat(*items))
 
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     return client.post("/api/v1/estimate/chat", json={"transcription": "A" * 120})
 
 
-def test_chat_streams_delta_events_then_final_event(main_llm, monkeypatch):
+def test_chat_streams_delta_events_then_final_event(
+    main_llm, auth_headers, monkeypatch
+):
     response = post_chat(
         monkeypatch,
+        auth_headers,
         ChatDelta(text="1. What "),
         ChatDelta(text="is the budget?"),
         ChatFinal(
@@ -76,9 +79,12 @@ def test_chat_streams_delta_events_then_final_event(main_llm, monkeypatch):
     ]
 
 
-def test_chat_final_event_carries_the_project_context(main_llm, monkeypatch):
+def test_chat_final_event_carries_the_project_context(
+    main_llm, auth_headers, monkeypatch
+):
     response = post_chat(
         monkeypatch,
+        auth_headers,
         ChatDelta(text="## Goal\nBuild a shop"),
         ChatFinal(
             session_id="s1",
@@ -115,9 +121,9 @@ def test_chat_final_event_carries_the_project_context(main_llm, monkeypatch):
     ],
 )
 def test_chat_sends_llm_failures_as_error_events_with_status_200(
-    main_llm, monkeypatch, error, code
+    main_llm, auth_headers, monkeypatch, error, code
 ):
-    response = post_chat(monkeypatch, ChatDelta(text="Hi"), error)
+    response = post_chat(monkeypatch, auth_headers, ChatDelta(text="Hi"), error)
 
     # The stream had already started, so the failure is an event, not an HTTP status
     assert response.status_code == 200
@@ -129,8 +135,10 @@ def test_chat_sends_llm_failures_as_error_events_with_status_200(
     assert data["message"]
 
 
-def test_chat_sends_unexpected_failures_as_internal_error_event(main_llm, monkeypatch):
-    response = post_chat(monkeypatch, RuntimeError("bug"))
+def test_chat_sends_unexpected_failures_as_internal_error_event(
+    main_llm, auth_headers, monkeypatch
+):
+    response = post_chat(monkeypatch, auth_headers, RuntimeError("bug"))
 
     assert response.status_code == 200
     events = parse_sse(response.text)
@@ -138,10 +146,10 @@ def test_chat_sends_unexpected_failures_as_internal_error_event(main_llm, monkey
     assert events[0][1]["code"] == "internal"
 
 
-def test_chat_rejects_short_transcription_before_streaming(main_llm):
+def test_chat_rejects_short_transcription_before_streaming(main_llm, auth_headers):
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
     response = client.post("/api/v1/estimate/chat", json={"transcription": "short"})
 
     assert response.status_code == 422
@@ -164,20 +172,24 @@ def test_chat_rejects_short_transcription_before_streaming(main_llm):
         ({"transcription": "A" * 120, "round": 1}, "extra_forbidden"),
     ],
 )
-def test_chat_rejects_invalid_requests_with_a_code(main_llm, monkeypatch, body, code):
+def test_chat_rejects_invalid_requests_with_a_code(
+    main_llm, auth_headers, monkeypatch, body, code
+):
     monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "500")
     from app.main import app
 
-    response = TestClient(app).post("/api/v1/estimate/chat", json=body)
+    response = TestClient(app, headers=auth_headers).post(
+        "/api/v1/estimate/chat", json=body
+    )
 
     assert response.status_code == 422
     assert [error["type"] for error in response.json()["detail"]] == [code]
 
 
-def test_chat_answers_unknown_session_with_404_before_streaming(main_llm):
+def test_chat_answers_unknown_session_with_404_before_streaming(main_llm, auth_headers):
     from app.main import app
 
-    response = TestClient(app).post(
+    response = TestClient(app, headers=auth_headers).post(
         "/api/v1/estimate/chat", json={"session_id": "nope", "answer": "x"}
     )
 
@@ -185,13 +197,15 @@ def test_chat_answers_unknown_session_with_404_before_streaming(main_llm):
     assert response.json()["detail"][0]["type"] == "session_not_found"
 
 
-def test_chat_conversation_over_http_until_the_context_closes_it(main_llm, monkeypatch):
+def test_chat_conversation_over_http_until_the_context_closes_it(
+    main_llm, auth_headers, monkeypatch
+):
     import app.services.estimation as estimation_service
     from app.main import app
     from app.services import refinement
 
     monkeypatch.setattr(refinement, "session_store", ChatSessionStore())
-    client = TestClient(app)
+    client = TestClient(app, headers=auth_headers)
 
     def post(chunks, **body):
         main = FakeAdapter(stream_chunks=chunks)

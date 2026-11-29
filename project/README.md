@@ -9,7 +9,9 @@ A chat that refines a meeting transcript into a project context. It has two part
 
 ## Run with Docker Compose (dry run)
 
-Compose currently runs the app **only as a dry run**. The backend uses a mock LLM: replies are invented and marked `[MOCK]`, no provider is called, and no API key or `.env` file is needed. A real provider will be enabled after authentication and the security items are done.
+Compose currently runs the app **only as a dry run**. The backend uses a mock LLM: replies are invented and marked `[MOCK]`, no provider is called, and no provider API key or `.env` file is needed. A real provider will be enabled after the remaining security items are done.
+
+The backend requires an API key, which the frontend sends with each request. If your shell has no `BACKEND_API_KEY`, `make` generates one for that run. If you run `docker compose` directly, set the variable first. The key protects the backend only: anyone who can open the frontend can use it, so keep it on `127.0.0.1`.
 
 You need Docker with Compose and `make`. From this folder:
 
@@ -36,6 +38,8 @@ To try the error states, see the failure markers in [Dry run](backend/README.md#
 Because the backend port isn't published, you can't call the API from your machine (curl, Postman or `/docs`) while it runs in Compose. For that, run the backend locally with `make dry-run` (see below).
 
 ## Run without Docker
+
+Both parts need the same `BACKEND_API_KEY`, set in each folder's `.env` file or in both shells. See [Authentication](backend/README.md#authentication).
 
 In one terminal:
 

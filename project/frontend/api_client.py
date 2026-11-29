@@ -6,6 +6,11 @@ from collections.abc import Iterable, Iterator
 import httpx
 
 CHAT_PATH = "/api/v1/estimate/chat"
+API_KEY_HEADER = "X-API-Key"
+UNAUTHORIZED_MESSAGE = (
+    "The backend rejected the app's API key. "
+    "Check that BACKEND_API_KEY is the same for the frontend and the backend."
+)
 # The read timeout is the longest allowed silence between two chunks, not the whole reply
 TIMEOUT = httpx.Timeout(10.0, read=120.0)
 
@@ -45,7 +50,7 @@ class ChatStream:
 
     The backend keeps the conversation, so only the new message is sent. Without a
     session_id the message is the transcription, which starts a conversation. With one,
-    it is the answer that continues it.
+    it is the answer that continues it. `api_key` is the backend's BACKEND_API_KEY.
     """
 
     def __init__(
@@ -54,8 +59,11 @@ class ChatStream:
         message: str,
         session_id: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        *,
+        api_key: str,
     ):
         self.final: dict | None = None
+        self._headers = {API_KEY_HEADER: api_key}
         self._base_url = base_url
         self._body = (
             {"transcription": message}
@@ -69,11 +77,15 @@ class ChatStream:
             with (
                 httpx.Client(
                     base_url=self._base_url,
+                    headers=self._headers,
                     timeout=TIMEOUT,
                     transport=self._transport,
                 ) as client,
                 client.stream("POST", CHAT_PATH, json=self._body) as response,
             ):
+                if response.status_code == httpx.codes.UNAUTHORIZED:
+                    # Fixed text, so nothing from the reply reaches the screen
+                    raise ChatClientError(UNAUTHORIZED_MESSAGE, "unauthorized")
                 if response.is_error:
                     response.read()
                     raise _http_error(response)

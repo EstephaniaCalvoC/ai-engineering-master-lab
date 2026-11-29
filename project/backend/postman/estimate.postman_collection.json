@@ -8,6 +8,10 @@
         {
             "key": "base_url",
             "value": "http://localhost:8001"
+        },
+        {
+            "key": "api_key",
+            "value": ""
         }
     ],
     "item": [
@@ -19,6 +23,10 @@
                     {
                         "key": "Content-Type",
                         "value": "application/json"
+                    },
+                    {
+                        "key": "X-API-Key",
+                        "value": "{{api_key}}"
                     }
                 ],
                 "body": {

@@ -1,5 +1,12 @@
 # Thin wrappers around docker compose. Run them from this folder (project/).
-# docker-compose.yml is a dry run for now: mock LLM, no provider calls, no API key.
+# docker-compose.yml is a dry run for now: mock LLM, no provider calls, no provider API key.
+
+# The key the frontend and the backend share. Without one in the shell, each make call
+# generates its own, so none is committed.
+ifeq ($(strip $(BACKEND_API_KEY)),)
+BACKEND_API_KEY := $(shell od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+endif
+export BACKEND_API_KEY
 
 .DEFAULT_GOAL := help
 .PHONY: help dry-run down logs
