@@ -8,7 +8,7 @@ PROMPTS_DIR = Path(__file__).parent
 
 # Version used by the refinement chat. Evals can load any other version with load_refinement_prompt().
 # The reply must start with the STATUS line (D10); app/services/refinement.py relies on it.
-ACTIVE_REFINEMENT_PROMPT_VERSION = "1.0.0"
+ACTIVE_REFINEMENT_PROMPT_VERSION = "1.2.0"
 
 
 # Cached: each version file is read once per process, up to 16 versions. The result is frozen,

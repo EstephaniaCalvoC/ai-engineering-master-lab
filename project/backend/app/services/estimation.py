@@ -12,7 +12,12 @@ from app.context.estimation.estimation_system_prompt import (
     load_system_prompt,
 )
 from app.schemas.estimation import EstimationOutputData
-from app.services.llm import LLMRateLimited, LLMUnavailable, build_adapter
+from app.services.llm import (
+    LLMRateLimited,
+    LLMUnavailable,
+    Message,
+    build_adapter,
+)
 
 logger = get_logger(__name__)
 settings = get_service_settings()
@@ -137,7 +142,7 @@ class StreamRoute:
 
 
 async def stream_with_fallback(
-    system_prompt: str, user_message: str, route: StreamRoute
+    system_prompt: str, messages: list[Message], route: StreamRoute
 ) -> AsyncIterator[str]:
     """Stream the plain-text reply piece by piece, and record the provider in `route`.
 
@@ -148,7 +153,7 @@ async def stream_with_fallback(
     route.provider, route.model, route.fallback_used = llm.provider, llm.model, False
     piece_sent = False
     try:
-        async for piece in llm.stream(system_prompt, user_message):
+        async for piece in llm.stream(system_prompt, messages):
             piece_sent = True
             yield piece
     except FALLBACK_ERRORS as exc:
@@ -158,13 +163,15 @@ async def stream_with_fallback(
         route.provider = fallback_llm.provider
         route.model = fallback_llm.model
         route.fallback_used = True
-        async for piece in fallback_llm.stream(system_prompt, user_message):
+        async for piece in fallback_llm.stream(system_prompt, messages):
             yield piece
 
 
 async def stream_estimation_text(transcription: str) -> AsyncIterator[str]:
     """Stream the plain-text estimation reply piece by piece (see stream_with_fallback)."""
     async for piece in stream_with_fallback(
-        build_system_prompt(active_prompt), transcription, StreamRoute()
+        build_system_prompt(active_prompt),
+        [{"role": "user", "content": transcription}],
+        StreamRoute(),
     ):
         yield piece

@@ -4,7 +4,13 @@ import anthropic
 from anthropic import AsyncAnthropic
 from pydantic import ValidationError
 
-from app.services.llm.base import DEFAULT_MAX_RETRIES, LLMAdapter, LLMResult, ModelT
+from app.services.llm.base import (
+    DEFAULT_MAX_RETRIES,
+    LLMAdapter,
+    LLMResult,
+    Message,
+    ModelT,
+)
 from app.services.llm.errors import (
     LLMInvalidResponse,
     LLMRateLimited,
@@ -72,14 +78,16 @@ class AnthropicAdapter(LLMAdapter):
             )
         return LLMResult(data=parsed, model=self.model, provider=self.provider)
 
-    async def stream(self, system_prompt: str, user_message: str) -> AsyncIterator[str]:
+    async def stream(
+        self, system_prompt: str, messages: list[Message]
+    ) -> AsyncIterator[str]:
         # Plain text, no schema: the caller collects the pieces and parses them itself.
         try:
             async with self._client.messages.stream(
                 model=self.model,
                 max_tokens=self.max_output_tokens,
                 system=system_prompt,
-                messages=[{"role": "user", "content": user_message}],
+                messages=messages,
             ) as stream:
                 async for text in stream.text_stream:
                     yield text

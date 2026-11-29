@@ -189,7 +189,7 @@ def test_stream_estimation_text_streams_main_provider_when_it_succeeds(
 
     assert pieces == ["Hel", "lo"]
     assert len(main.stream_calls) == 1
-    assert main.stream_calls[0][1] == "A" * 120
+    assert main.stream_calls[0][1] == [{"role": "user", "content": "A" * 120}]
     assert fallback.stream_calls == []
 
 

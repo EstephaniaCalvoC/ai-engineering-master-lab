@@ -1,6 +1,7 @@
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, AsyncIterator
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.config.logger import get_logger
@@ -13,19 +14,44 @@ from app.services.llm import (
     LLMRateLimited,
     LLMUnavailable,
 )
-from app.services.refinement import stream_refinement_chat
+from app.services.refinement import (
+    ChatRejected,
+    ChatTurn,
+    open_turn,
+    stream_refinement_chat,
+)
 
 logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["estimation"])
 
 
+# A dependency runs before the stream starts, so it can still answer with an HTTP status.
+# It is async to run on the event loop, where reserving a session cannot race.
+async def chat_turn(request: ChatRequest) -> AsyncIterator[ChatTurn]:
+    try:
+        turn = open_turn(request)
+    except ChatRejected as exc:
+        # Same shape as a validation error, so clients read one format
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=[{"type": exc.code, "msg": exc.message}],
+        ) from exc
+    try:
+        yield turn
+    finally:
+        # Covers a stream that never started
+        turn.release()
+
+
 @router.post("/estimate/chat", response_class=EventSourceResponse)
-async def chat(request: ChatRequest) -> AsyncIterable[ServerSentEvent]:
+async def chat(
+    turn: Annotated[ChatTurn, Depends(chat_turn)],
+) -> AsyncIterable[ServerSentEvent]:
     # The HTTP status is 200 as soon as the stream starts, so every failure after that
     # point is sent as an `error` event instead of an HTTP status code.
     try:
-        async for event in stream_refinement_chat(request.transcription):
+        async for event in stream_refinement_chat(turn):
             name = "delta" if isinstance(event, ChatDelta) else "final"
             yield ServerSentEvent(event=name, data=event.model_dump())
     except LLMError as exc:

@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypedDict, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
@@ -8,6 +8,13 @@ ModelT = TypeVar("ModelT", bound=BaseModel)
 
 # Default number of SDK retries on transient provider errors (429, 5xx, timeouts).
 DEFAULT_MAX_RETRIES = 2
+
+
+class Message(TypedDict):
+    """One turn of a conversation. Both SDKs accept this shape as is."""
+
+    role: Literal["user", "assistant"]
+    content: str
 
 
 class LLMResult(BaseModel, Generic[ModelT]):
@@ -47,8 +54,8 @@ class LLMAdapter(ABC):
         when the provider call fails or returns an unusable reply."""
 
     @abstractmethod
-    def stream(self, system_prompt: str, user_message: str) -> AsyncIterator[str]:
-        """Send one system prompt and one user message, and yield the plain-text reply in
-        pieces as the provider produces them. Raises LLMRateLimited, LLMUnavailable, or
+    def stream(self, system_prompt: str, messages: list[Message]) -> AsyncIterator[str]:
+        """Send a system prompt and a conversation that ends with a user message, and
+        yield the plain-text reply in pieces as the provider produces them. Raises LLMRateLimited, LLMUnavailable, or
         LLMInvalidResponse. Errors can arrive after some pieces were already yielded.
         Implemented as an async generator in each subclass."""

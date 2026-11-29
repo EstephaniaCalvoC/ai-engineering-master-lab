@@ -10,7 +10,13 @@ from app.schemas.estimation import (
     Task,
     TeamMember,
 )
-from app.services.llm import LLMAdapter, LLMResult, anthropic_adapter, openai_adapter
+from app.services.llm import (
+    LLMAdapter,
+    LLMResult,
+    Message,
+    anthropic_adapter,
+    openai_adapter,
+)
 from app.services.llm.anthropic_adapter import AnthropicAdapter
 from app.services.llm.openai_adapter import OpenAIAdapter
 
@@ -62,7 +68,7 @@ class FakeAdapter(LLMAdapter):
         # Raised after all stream_chunks have been yielded, to simulate a failure mid-stream
         self.mid_stream_error = mid_stream_error
         self.calls: list[tuple[str, str, type[BaseModel]]] = []
-        self.stream_calls: list[tuple[str, str]] = []
+        self.stream_calls: list[tuple[str, list[Message]]] = []
 
     async def generate(self, system_prompt: str, user_message: str, response_model):
         self.calls.append((system_prompt, user_message, response_model))
@@ -70,8 +76,8 @@ class FakeAdapter(LLMAdapter):
             raise self.error
         return LLMResult(data=self.reply, model=self.model, provider=self.provider)
 
-    async def stream(self, system_prompt: str, user_message: str):
-        self.stream_calls.append((system_prompt, user_message))
+    async def stream(self, system_prompt: str, messages: list[Message]):
+        self.stream_calls.append((system_prompt, messages))
         if self.error is not None:
             raise self.error
         for chunk in self.stream_chunks:

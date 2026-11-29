@@ -1,4 +1,4 @@
-from app.services.llm.base import LLMAdapter, LLMResult
+from app.services.llm.base import LLMAdapter, LLMResult, Message
 from app.services.llm.errors import (
     LLMError,
     LLMInvalidResponse,
@@ -14,5 +14,6 @@ __all__ = [
     "LLMRateLimited",
     "LLMResult",
     "LLMUnavailable",
+    "Message",
     "build_adapter",
 ]

@@ -4,7 +4,13 @@ import openai
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 
-from app.services.llm.base import DEFAULT_MAX_RETRIES, LLMAdapter, LLMResult, ModelT
+from app.services.llm.base import (
+    DEFAULT_MAX_RETRIES,
+    LLMAdapter,
+    LLMResult,
+    Message,
+    ModelT,
+)
 from app.services.llm.errors import (
     LLMInvalidResponse,
     LLMRateLimited,
@@ -74,7 +80,9 @@ class OpenAIAdapter(LLMAdapter):
             )
         return LLMResult(data=message.parsed, model=self.model, provider=self.provider)
 
-    async def stream(self, system_prompt: str, user_message: str) -> AsyncIterator[str]:
+    async def stream(
+        self, system_prompt: str, messages: list[Message]
+    ) -> AsyncIterator[str]:
         # Plain text, no schema: the caller collects the pieces and parses them itself.
         finish_reason = None
         try:
@@ -84,7 +92,7 @@ class OpenAIAdapter(LLMAdapter):
                 timeout=OPENAI_TIMEOUT_SECONDS,
                 messages=[
                     {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_message},
+                    *messages,
                 ],
                 stream=True,
             )

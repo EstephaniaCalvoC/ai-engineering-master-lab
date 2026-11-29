@@ -32,6 +32,9 @@ class ServiceSettings(BaseSettings):
     MIN_TRANSCRIPTION_LENGTH: int = Field(default=100, gt=0)
     MAX_TRANSCRIPTION_LENGTH: int = Field(default=20_000, gt=0)
 
+    # Rounds of the refinement chat. In the last one the model must write the project context.
+    MAX_CLARIFICATION_ROUNDS: int = Field(default=3, ge=1)
+
     # Output ceiling per LLM reply, in tokens. Some OpenAI models reject values above 16384,
     # so the limit is 16000 and the default is the same.
     MAX_OUTPUT_TOKENS: int = Field(default=16_000, gt=0, le=16_000)

@@ -219,9 +219,18 @@ def test_anthropic_stream_yields_text_pieces_in_order(monkeypatch):
     )
     received = []
 
-    asyncio.run(drain(adapter.stream("s", "u"), received))
+    asyncio.run(
+        drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+    )
 
     assert received == ["Hel", "lo"]
+
+
+CONVERSATION = [
+    {"role": "user", "content": "A" * 120},
+    {"role": "assistant", "content": "STATUS: questions\nBudget?"},
+    {"role": "user", "content": "40k"},
+]
 
 
 def test_anthropic_stream_sends_model_limits_and_messages_without_schema(monkeypatch):
@@ -233,12 +242,12 @@ def test_anthropic_stream_sends_model_limits_and_messages_without_schema(monkeyp
 
     adapter = make_anthropic_adapter(monkeypatch, stream=stream)
 
-    asyncio.run(drain(adapter.stream("system text", "A" * 120), []))
+    asyncio.run(drain(adapter.stream("system text", CONVERSATION), []))
 
     assert captured["model"] == "claude-sonnet-5-5"
     assert captured["max_tokens"] == MAX_OUTPUT_TOKENS
     assert captured["system"] == "system text"
-    assert captured["messages"] == [{"role": "user", "content": "A" * 120}]
+    assert captured["messages"] == CONVERSATION
     # Streaming returns plain text, so no structured output is requested
     assert "output_format" not in captured
 
@@ -253,7 +262,9 @@ def test_anthropic_stream_cut_off_at_max_tokens_raises_after_pieces(monkeypatch)
     received = []
 
     with pytest.raises(LLMInvalidResponse, match="cut off at max_tokens"):
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     # The pieces that arrived before the cut-off were already yielded
     assert received == ["partial"]
@@ -300,7 +311,9 @@ def test_anthropic_stream_errors_map_like_generate_after_first_piece(
     received = []
 
     with pytest.raises(expected) as exc_info:
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     assert exc_info.value.__cause__ is sdk_error
     assert received == ["partial"]
@@ -319,7 +332,9 @@ def test_anthropic_stream_error_before_first_piece_maps_to_llm_rate_limited(
     received = []
 
     with pytest.raises(LLMRateLimited) as exc_info:
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     assert exc_info.value.__cause__ is sdk_error
     # Nothing was yielded, so a caller could still fall back to another provider (D6)

@@ -225,9 +225,18 @@ def test_openai_stream_yields_content_pieces_in_order(monkeypatch):
     adapter = make_openai_adapter(monkeypatch, create=fake_create(items))
     received = []
 
-    asyncio.run(drain(adapter.stream("s", "u"), received))
+    asyncio.run(
+        drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+    )
 
     assert received == ["Hel", "lo"]
+
+
+CONVERSATION = [
+    {"role": "user", "content": "A" * 120},
+    {"role": "assistant", "content": "STATUS: questions\nBudget?"},
+    {"role": "user", "content": "40k"},
+]
 
 
 def test_openai_stream_sends_model_limits_timeout_messages_and_stream_flag(monkeypatch):
@@ -236,7 +245,7 @@ def test_openai_stream_sends_model_limits_timeout_messages_and_stream_flag(monke
         monkeypatch, create=fake_create([chunk(None, "stop")], captured)
     )
 
-    asyncio.run(drain(adapter.stream("system text", "A" * 120), []))
+    asyncio.run(drain(adapter.stream("system text", CONVERSATION), []))
 
     assert captured["model"] == "gpt-4o"
     assert captured["max_completion_tokens"] == MAX_OUTPUT_TOKENS
@@ -244,7 +253,7 @@ def test_openai_stream_sends_model_limits_timeout_messages_and_stream_flag(monke
     assert captured["stream"] is True
     assert captured["messages"] == [
         {"role": "system", "content": "system text"},
-        {"role": "user", "content": "A" * 120},
+        *CONVERSATION,
     ]
     # Streaming returns plain text, so no structured output is requested
     assert "response_format" not in captured
@@ -256,7 +265,9 @@ def test_openai_stream_cut_off_at_length_raises_after_pieces(monkeypatch):
     received = []
 
     with pytest.raises(LLMInvalidResponse, match="cut off at max_tokens"):
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     # The pieces that arrived before the cut-off were already yielded
     assert received == ["partial"]
@@ -298,7 +309,9 @@ def test_openai_stream_errors_map_like_generate_after_first_piece(
     received = []
 
     with pytest.raises(expected) as exc_info:
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     assert exc_info.value.__cause__ is sdk_error
     assert received == ["partial"]
@@ -316,7 +329,9 @@ def test_openai_stream_error_before_first_piece_maps_to_llm_rate_limited(monkeyp
     received = []
 
     with pytest.raises(LLMRateLimited) as exc_info:
-        asyncio.run(drain(adapter.stream("s", "u"), received))
+        asyncio.run(
+            drain(adapter.stream("s", [{"role": "user", "content": "u"}]), received)
+        )
 
     assert exc_info.value.__cause__ is sdk_error
     # Nothing was yielded, so a caller could still fall back to another provider (D6)

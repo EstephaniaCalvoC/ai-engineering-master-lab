@@ -31,7 +31,7 @@ The code is split into layers, each with one responsibility:
 
 `app/config/` holds the centralized setup. `server.py` has `ServerSettings` (`APP_ENV`, `LOG_LEVEL`, `HOST`, `PORT`) and `service.py` has `ServiceSettings` (LLM provider, model, and API key settings). Use `get_server_settings()` and `get_service_settings()` to read them. `logger.py` configures logging from `LOG_LEVEL`. `app/main.py` is the entry point that creates the FastAPI app.
 
-The LLM service supports `anthropic` and `openai` as the main provider. It selects the provider from `MAIN_LLM_PROVIDER`, and settings reject any other value at startup. Each provider has an adapter in `app/services/llm/` that implements `generate(system_prompt, user_message, response_model)` and returns an `LLMResult` whose `data` is an instance of `response_model`, so the service code does not depend on a specific SDK. The adapters ask the provider for structured output: Anthropic through `messages.parse` (sent as `output_config.format`, a JSON schema), OpenAI through `chat.completions.parse`. The reply is validated against the Pydantic model in `app/schemas/estimation.py` (`EstimationOutputData`: phases with tasks and hours, team, and duration in weeks). The plain-text `estimation` field is rendered from that structured estimate.
+The LLM service supports `anthropic` and `openai` as the main provider. It selects the provider from `MAIN_LLM_PROVIDER`, and settings reject any other value at startup. Each provider has an adapter in `app/services/llm/` that implements `stream(system_prompt, messages)`, which streams the reply to a conversation, and `generate(system_prompt, user_message, response_model)`, which returns an `LLMResult` whose `data` is an instance of `response_model`, so the service code does not depend on a specific SDK. The adapters ask the provider for structured output: Anthropic through `messages.parse` (sent as `output_config.format`, a JSON schema), OpenAI through `chat.completions.parse`. The reply is validated against the Pydantic model in `app/schemas/estimation.py` (`EstimationOutputData`: phases with tasks and hours, team, and duration in weeks). The plain-text `estimation` field is rendered from that structured estimate.
 
 ### File structure
 
@@ -50,7 +50,7 @@ estimator-cag/
 │   │
 │   ├── routers/              ← HTTP endpoints (transport layer)
 │   │   ├── __init__.py
-│   │   └── estimation.py     ← POST /api/v1/estimate
+│   │   └── estimation.py     ← POST /api/v1/estimate and /estimate/chat
 │   │
 │   ├── context/              ← Versioned system prompts for CAG (reference data)
 │   │   ├── __init__.py
@@ -69,6 +69,8 @@ estimator-cag/
 │   ├── services/             ← Business logic (intelligence layer)
 │   │   ├── __init__.py
 │   │   ├── estimation.py     ← Prompt building and LLM calls
+│   │   ├── refinement.py     ← Refinement chat rounds
+│   │   ├── chat_sessions.py  ← In-memory store of the chat conversations
 │   │   └── llm/              ← Provider adapters behind one generate() interface
 │   │       ├── __init__.py
 │   │       ├── base.py       ← LLMAdapter and LLMResult
@@ -79,6 +81,7 @@ estimator-cag/
 │   └── schemas/              ← Data contracts (request/response)
 │       ├── __init__.py
 │       ├── estimation.py
+│       ├── chat.py           ← Chat request and events
 │       ├── estimation_system_prompt.py  ← SystemPrompt (JSON or markdown examples) and the example models
 │       └── refinement_prompt.py  ← RefinementPrompt (version and template)
 │
@@ -138,7 +141,8 @@ The server runs at `http://127.0.0.1:8001`. Open `http://127.0.0.1:8001/docs` fo
 | `ANTHROPIC_API_KEY` | Only if referenced | API key value for Anthropic models. The app reads it through the name in `MAIN_PROVIDER_API_KEY` or `FALLBACK_PROVIDER_API_KEY`. |
 | `OPENAI_API_KEY` | Only if referenced | API key value for OpenAI models. The app reads it through the name in `MAIN_PROVIDER_API_KEY` or `FALLBACK_PROVIDER_API_KEY`. |
 | `MIN_TRANSCRIPTION_LENGTH` | No | Minimum transcription length in characters. Defaults to `100`. Must not be greater than `MAX_TRANSCRIPTION_LENGTH`. |
-| `MAX_TRANSCRIPTION_LENGTH` | No | Maximum transcription length in characters. Limits prompt size and cost. Defaults to `20000`. |
+| `MAX_TRANSCRIPTION_LENGTH` | No | Maximum transcription length in characters. Limits prompt size and cost. Defaults to `20000`. In the refinement chat, it applies to the transcription and all the user's answers together. |
+| `MAX_CLARIFICATION_ROUNDS` | No | Maximum rounds of the refinement chat. In the last round the model must write the project context. Defaults to `3`. |
 | `MAX_OUTPUT_TOKENS` | No | Maximum output tokens per LLM reply. Must not be greater than `16000`, since some OpenAI models reject larger values. Defaults to `16000`. |
 | `LLM_MAX_RETRIES` | No | Number of automatic retries performed by the provider SDK on transient errors (429, 5xx, timeouts). Defaults to `2`. Set to `0` to disable retries. |
 | `HOST` | No | Server host. Defaults to `127.0.0.1`. |
@@ -166,9 +170,18 @@ uv tool install arize-ax-cli --python 3.11 --with "arize<8.65.0" --force
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/estimate` | Takes the project transcription (`transcription`, within `MIN_TRANSCRIPTION_LENGTH` and `MAX_TRANSCRIPTION_LENGTH`, by default 100 to 20,000 characters) and returns the estimation as text (`estimation`), the same estimate as structured data (`estimation_output_data`: `phases` with their `tasks` and `hours`, `total_hours`, `team`, `duration`), the provider and model used, the system prompt version (`system_prompt_version`) that produced it, and `fallback_used` (`true` when the main provider failed with a rate-limit or availability error and the fallback provider handled the request). |
+| `POST` | `/api/v1/estimate/chat` | One round of the refinement chat, as Server-Sent Events (`delta`, then `final` or `error`). The first round takes `{"transcription"}`. The `final` event returns a `session_id`; later rounds take only `{"session_id", "answer"}`. See [Refinement chat](#refinement-chat). |
 | `GET` | `/health` | Health check. Returns `200 OK` with `{"status": "healthy"}` when the server is running. |
 
-Example request:
+### Refinement chat
+
+The backend keeps each conversation and sends all of it to the model on every round. The client sends only the new message. The model asks questions until it can write the project context, in at most `MAX_CLARIFICATION_ROUNDS` rounds. The `final` event has `session_id`, `round`, `status` (`questions` or `context`), `project_context`, `model`, `provider` and `fallback_used`.
+
+A round is saved only if it succeeds, so after an `error` event the same request can be sent again. A round that cannot start gets an HTTP error whose `detail[].type` is `too_short`, `too_long`, `invalid_round` or `extra_forbidden` (422), `session_not_found` (404), or `session_closed` or `session_busy` (409).
+
+Sessions are kept in memory: they expire one hour after their last successful round, at most 100 are kept, and a restart drops them. Run a single server process; several workers or instances need a shared store. Anyone with a `session_id` can continue that conversation, and anyone who can reach the API can create sessions, so add authentication before exposing it.
+
+Example estimate request:
 
 ```bash
 curl -X POST http://127.0.0.1:8001/api/v1/estimate \

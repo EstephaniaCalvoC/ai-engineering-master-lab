@@ -1,14 +1,17 @@
 import asyncio
 import importlib
 from types import SimpleNamespace
+from unittest.mock import ANY
 
 import pytest
 
+from app.config import get_service_settings
 from app.context.refinement.refinement_prompt import (
     ACTIVE_REFINEMENT_PROMPT_VERSION,
     load_refinement_prompt,
 )
-from app.schemas.chat import ChatDelta, ChatFinal
+from app.schemas.chat import ChatDelta, ChatFinal, ChatRequest
+from app.services.chat_sessions import ChatSessionStore
 from app.services.llm import LLMInvalidResponse, LLMUnavailable
 from tests.helpers.llm import FakeAdapter, drain
 
@@ -18,13 +21,18 @@ def chat(estimation_service, monkeypatch):
     # Imported after estimation_service, which builds the adapters from the test settings
     refinement = importlib.import_module("app.services.refinement")
 
-    def run(main, fallback=None, received=None):
+    def run(main, fallback=None, received=None, **request_fields):
+        """Run one round. Without request_fields, it is the first round."""
         monkeypatch.setattr(estimation_service, "llm", main)
         monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
         events = [] if received is None else received
-        asyncio.run(drain(refinement.stream_refinement_chat("A" * 120), events))
+        request = ChatRequest(**(request_fields or {"transcription": "A" * 120}))
+        turn = refinement.open_turn(request)
+        asyncio.run(drain(refinement.stream_refinement_chat(turn), events))
         return events
 
+    # Each test starts with no sessions
+    monkeypatch.setattr(refinement, "session_store", ChatSessionStore())
     return SimpleNamespace(run=run, refinement=refinement)
 
 
@@ -35,7 +43,10 @@ def final(
     provider="fake",
     fallback_used=False,
 ):
-    return ChatFinal(
+    # model_construct skips validation, so the random ID can match anything
+    return ChatFinal.model_construct(
+        session_id=ANY,
+        round=1,
         status=status,
         project_context=project_context,
         model=model,
@@ -172,12 +183,12 @@ def test_round_sends_the_active_prompt_template_as_system_prompt(chat):
 
     chat.run(main)
 
-    system_prompt, user_message = main.stream_calls[0]
+    system_prompt, messages = main.stream_calls[0]
     assert (
         system_prompt
         == load_refinement_prompt(ACTIVE_REFINEMENT_PROMPT_VERSION).template
     )
-    assert user_message == "A" * 120
+    assert messages == [{"role": "user", "content": "A" * 120}]
 
 
 def test_finished_round_logs_prompt_version_and_route_without_the_transcription(
@@ -195,3 +206,123 @@ def test_finished_round_logs_prompt_version_and_route_without_the_transcription(
     assert f"prompt_version={ACTIVE_REFINEMENT_PROMPT_VERSION}" in messages[0]
     assert "status=questions" in messages[0]
     assert "A" * 120 not in messages[0]
+
+
+def questions(text="Q1"):
+    return FakeAdapter(stream_chunks=("STATUS: questions\n", text))
+
+
+def context():
+    return FakeAdapter(stream_chunks=("STATUS: context\n", "## Goal"))
+
+
+def test_later_rounds_send_the_model_the_whole_conversation(chat):
+    session_id = chat.run(questions("Budget?"))[-1].session_id
+    chat.run(questions("Deadline?"), session_id=session_id, answer="40k")
+    main = context()
+
+    events = chat.run(main, session_id=session_id, answer="May")
+
+    assert events[-1].session_id == session_id
+    assert events[-1].round == 3
+    assert main.stream_calls[0][1] == [
+        {"role": "user", "content": "A" * 120},
+        {"role": "assistant", "content": "STATUS: questions\nBudget?"},
+        {"role": "user", "content": "40k"},
+        {"role": "assistant", "content": "STATUS: questions\nDeadline?"},
+        {"role": "user", "content": "May"},
+    ]
+
+
+def test_only_the_last_round_adds_the_final_round_notice(chat):
+    notice = chat.refinement.FINAL_ROUND_NOTICE
+    first, second, third = questions(), questions(), context()
+
+    session_id = chat.run(first)[-1].session_id
+    chat.run(second, session_id=session_id, answer="a")
+    chat.run(third, session_id=session_id, answer="b")
+
+    assert notice not in first.stream_calls[0][0]
+    assert notice not in second.stream_calls[0][0]
+    assert third.stream_calls[0][0].endswith(notice)
+
+
+@pytest.mark.parametrize(
+    "chunks", [("STATUS: questions\n", "Q1"), ("STATUS: questions",)]
+)
+def test_questions_in_the_last_round_are_invalid_and_send_no_text(
+    chat, monkeypatch, chunks
+):
+    monkeypatch.setenv("MAX_CLARIFICATION_ROUNDS", "1")
+    get_service_settings.cache_clear()
+    received = []
+
+    with pytest.raises(LLMInvalidResponse, match="final round"):
+        chat.run(FakeAdapter(stream_chunks=chunks), received=received)
+
+    assert received == []
+
+
+def test_failed_round_is_not_saved_and_can_be_retried(chat):
+    session_id = chat.run(questions("Budget?"))[-1].session_id
+    with pytest.raises(LLMUnavailable):
+        chat.run(
+            FakeAdapter(error=LLMUnavailable("down")),
+            session_id=session_id,
+            answer="40k",
+        )
+    main = questions()
+
+    events = chat.run(main, session_id=session_id, answer="40k")
+
+    assert events[-1].round == 2
+    assert [message["content"] for message in main.stream_calls[0][1]] == [
+        "A" * 120,
+        "STATUS: questions\nBudget?",
+        "40k",
+    ]
+
+
+def test_failed_first_round_stores_no_session(chat):
+    with pytest.raises(LLMUnavailable):
+        chat.run(FakeAdapter(error=LLMUnavailable("down")))
+
+    assert chat.refinement.session_store._sessions == {}
+
+
+def rejection(chat, **fields):
+    with pytest.raises(chat.refinement.ChatRejected) as caught:
+        chat.refinement.open_turn(ChatRequest(**fields))
+    return caught.value.status_code, caught.value.code
+
+
+def test_unknown_session_is_rejected(chat):
+    assert rejection(chat, session_id="nope", answer="a") == (404, "session_not_found")
+
+
+def test_session_with_its_context_is_closed(chat):
+    session_id = chat.run(context())[-1].session_id
+
+    assert rejection(chat, session_id=session_id, answer="a") == (409, "session_closed")
+
+
+def test_session_is_busy_until_its_round_is_released(chat):
+    session_id = chat.run(questions())[-1].session_id
+    request = ChatRequest(session_id=session_id, answer="a")
+    turn = chat.refinement.open_turn(request)
+
+    assert rejection(chat, session_id=session_id, answer="a") == (409, "session_busy")
+    turn.release()
+    newer = chat.refinement.open_turn(request)
+    # A late second release must not free the newer round
+    turn.release()
+    assert newer.session.busy
+
+
+def test_length_limit_covers_all_user_text_but_not_model_replies(chat, monkeypatch):
+    monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "130")
+    get_service_settings.cache_clear()
+    session_id = chat.run(questions("Q" * 500))[-1].session_id
+
+    assert rejection(chat, session_id=session_id, answer="a" * 11) == (422, "too_long")
+    chat.run(questions(), session_id=session_id, answer="a" * 10)
