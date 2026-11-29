@@ -27,4 +27,4 @@ Items are sorted by priority. IDs stay the same as in the config backlog.
 - S3-021-F: [ ] Tests: the SSE parsing function, the totals and validation functions from S3-012-F, and the clarification loop state (session ID kept and dropped, stop when the status is `context`).
 - S3-022-F: [ ] Run `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` in `frontend/`. Record the actual output. If a command fails, report it as is and do not retry it blindly.
 - S3-023-F: [ ] Update the frontend README (local `uv run streamlit run streamlit_app.py`, the `API_BASE_URL` variable) and `frontend/.env.example`.
-- S3-026-F: [ ] Add a `frontend/Dockerfile` (Python 3.11, uv, non-root user) and a `frontend/.dockerignore` that excludes `.env`, `.venv`, `.pytest_cache` and `__pycache__`.
+- S3-026-F: [x] Add a `frontend/Dockerfile` (Python 3.11, uv, non-root user) and a `frontend/.dockerignore` that excludes `.env`, `.venv`, `.pytest_cache` and `__pycache__`.

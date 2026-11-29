@@ -1,18 +1,37 @@
-# Run the app from this folder (project/): docker compose up --build
-# Only the backend for now. The frontend service is added later (S3-026).
+# Run the app from this folder (project/): make dry-run
+# Then open http://localhost:8501
+#
+# Dry run only: the backend uses the mock LLM, so it calls no provider and needs no API key.
+# Switch to a real provider only after authentication and the security items are done (SEC-002).
 services:
   backend:
     build:
       context: ./backend
-    # Reads the secrets from the local .env. The file is never copied into the image (.dockerignore).
-    env_file:
-      - ./backend/.env
-    ports:
-      # Bound to localhost only: the API has no authentication yet (SEC-002)
-      - "127.0.0.1:8001:8001"
+    # No env_file on purpose: no API keys enter the container. Same settings as `make dry-run`.
+    environment:
+      MAIN_LLM_PROVIDER: mock
+      MAIN_LLM_MODEL: mock-1
+      FALLBACK_LLM_PROVIDER: ""
+      TRACING_ENABLED: "false"
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
+    # No published port: only the frontend reaches the API, over the Compose network
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health', timeout=5)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+      start_interval: 1s
+
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      # "backend" is the service name above, which Compose resolves on its network
+      API_BASE_URL: http://backend:8002
+    ports:
+      # Bound to localhost only: the app has no authentication yet
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      backend:
+        condition: service_healthy

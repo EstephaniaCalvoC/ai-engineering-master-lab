@@ -1,0 +1,17 @@
+# Local settings and secrets: never bake them into the image. Pass settings at run time.
+.env
+.env.*
+**/.env
+**/.env.*
+.streamlit/secrets.toml
+
+# Local environments and caches
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+
+# Not needed to run the app
+tests
+**/*.md

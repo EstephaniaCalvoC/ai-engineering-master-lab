@@ -1,0 +1,56 @@
+# Software estimator
+
+A chat that refines a meeting transcript into a project context. It has two parts:
+
+| Folder | Part | Details |
+|---|---|---|
+| `frontend/` | Streamlit chat | [frontend/README.md](frontend/README.md) |
+| `backend/` | FastAPI service | [backend/README.md](backend/README.md) |
+
+## Run with Docker Compose (dry run)
+
+Compose currently runs the app **only as a dry run**. The backend uses a mock LLM: replies are invented and marked `[MOCK]`, no provider is called, and no API key or `.env` file is needed. A real provider will be enabled after authentication and the security items are done.
+
+You need Docker with Compose and `make`. From this folder:
+
+```bash
+make dry-run     # build and start in the background, and wait until the services are healthy
+make logs        # follow the logs (Ctrl+C stops following, not the app)
+make down        # stop and remove the containers
+make             # list the commands
+```
+
+After `make dry-run`, open http://localhost:8501 and paste a transcript. With the default settings it needs at least 100 characters. Use `docker compose ps` to see the service status.
+
+Run `make dry-run` again after changing the code. A restart of the backend drops the open conversations.
+
+To try the error states, see the failure markers in [Dry run](backend/README.md#dry-run-mock-llm).
+
+## Network access
+
+| Service | Port | Reachable from |
+|---|---|---|
+| `frontend` | 8501 | This machine only (`127.0.0.1`) |
+| `backend` | 8002 | The Compose network only, as `http://backend:8002`. Not published |
+
+Because the backend port isn't published, you can't call the API from your machine (curl, Postman or `/docs`) while it runs in Compose. For that, run the backend locally with `make dry-run` (see below).
+
+## Run without Docker
+
+In one terminal:
+
+```bash
+cd backend
+make dry-run                   # http://127.0.0.1:8002
+```
+
+In another:
+
+```bash
+cd frontend
+API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py --server.address=127.0.0.1
+```
+
+## Test
+
+Tests run outside Docker. The images don't include them. Run `uv run pytest` in `backend/` and in `frontend/`.

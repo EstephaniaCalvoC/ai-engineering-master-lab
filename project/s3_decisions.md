@@ -19,9 +19,9 @@ This file lists each place where the build differs from the exercise text, with 
 ### 1. Location and run command
 
 - **Exercise:** `streamlit_app.py` in the root of the project, run with `streamlit run streamlit_app.py`.
-- **We do:** the frontend is in `frontend/`, and the backend is `backend/` (the current `estimator-cag/`, renamed). The app starts with `make up` from `project/`, which runs both services with Docker Compose. The app is then opened in the browser on Streamlit's default port, 8501. Local `uv run` commands remain for development.
+- **We do:** the frontend is in `frontend/`, and the backend is `backend/` (the current `estimator-cag/`, renamed). The app starts from `project/` with `make dry-run`, which runs both services with Docker Compose. For now the backend runs as a dry run on port 8002, with a mock LLM, until authentication and the security items are done. The app is then opened in the browser on Streamlit's default port, 8501. Local `uv run` commands remain for development.
 - **Why:** the frontend and backend deploy separately, with their own env files and containers (D1 and D8 in the backlog).
-- **Effect:** the verification step still holds. The command is `make up` instead of `streamlit run streamlit_app.py`, and it needs Docker.
+- **Effect:** the verification step still holds. The command is `make dry-run` instead of `streamlit run streamlit_app.py`, and it needs Docker. While Compose is a dry run, replies are invented and no API key is read, so checks that need a real model must use the local run with a real provider.
 
 ### 2. Calling the estimation logic
 

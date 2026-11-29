@@ -15,7 +15,9 @@ Creating the estimate is not part of this version.
 
 ## Run
 
-Start the backend first (see `../backend/README.md`). Then, from this folder:
+To run both services with Docker Compose (dry run only), see [the project README](../README.md#run-with-docker-compose-dry-run).
+
+To run the frontend alone, start the backend first (see `../backend/README.md`). Then, from this folder:
 
 ```bash
 uv sync
@@ -24,7 +26,15 @@ uv run streamlit run streamlit_app.py
 
 The app opens at http://localhost:8501.
 
-The backend URL defaults to `http://localhost:8001`. To change it, copy `.env.example` to `.env` and edit `API_BASE_URL`.
+The backend URL defaults to `http://localhost:8001`. To change it, copy `.env.example` to `.env` and edit `API_BASE_URL`. A variable set in the shell takes priority over `.env`. The backend's `make dry-run` uses port 8002:
+
+```bash
+API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py
+```
+
+### Container
+
+The `Dockerfile` copies only `streamlit_app.py` and `api_client.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002`.
 
 ## Test
 

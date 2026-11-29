@@ -1,4 +1,4 @@
-PORT ?= 8001
+PORT ?= 8002
 
 # Settings of the dry run. Shell variables take priority over the local settings file,
 # so these apply to this run only. The empty fallback turns off any configured one,
@@ -14,5 +14,5 @@ DRY_RUN_ENV = MAIN_LLM_PROVIDER=mock \
 help: ## List the available commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "make %-10s %s\n", $$1, $$2}'
 
-dry-run: ## Run the server with the mock LLM: no provider calls, no cost (PORT=8001)
+dry-run: ## Run the server with the mock LLM: no provider calls, no cost (PORT=8002)
 	$(DRY_RUN_ENV) uv run uvicorn app.main:app --reload --port $(PORT)

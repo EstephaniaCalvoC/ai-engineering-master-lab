@@ -133,8 +133,12 @@ The server runs at `http://127.0.0.1:8001`. Open `http://127.0.0.1:8001/docs` fo
 To try the API or the frontend at no cost, run the server with the mock provider. It needs `make` and no API key:
 
 ```bash
-make dry-run            # or: make dry-run PORT=8002
+make dry-run            # or: make dry-run PORT=9000
 ```
+
+The dry run listens on `http://127.0.0.1:8002`, so it doesn't collide with a normal server on port 8001. The frontend defaults to 8001, so start it with `API_BASE_URL=http://localhost:8002`.
+
+[Docker Compose](../README.md#run-with-docker-compose-dry-run) also runs the backend as a dry run, on port 8002 inside its network.
 
 The command sets `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` for that run only. Your other settings still apply, including the transcription length limits.
 
