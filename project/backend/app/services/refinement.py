@@ -264,4 +264,5 @@ async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
         model=route.model,
         provider=route.provider,
         fallback_used=route.fallback_used,
+        llm_calls=route.calls,
     )

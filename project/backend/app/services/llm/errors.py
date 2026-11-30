@@ -1,3 +1,4 @@
+from app.schemas.llm_call import LLMCallRecord
 from app.services.llm.base import TokenUsage
 
 
@@ -8,6 +9,8 @@ class LLMError(Exception):
         super().__init__(message)
         # Set when the provider replied, and may bill the call, but the reply is unusable
         self.usage = usage
+        # Set by LoggedAdapter, so a failed attempt can be reported if a fallback succeeds
+        self.call: LLMCallRecord | None = None
 
 
 class LLMUnavailable(LLMError):

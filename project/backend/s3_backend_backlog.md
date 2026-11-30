@@ -16,7 +16,7 @@ Items are sorted by priority. IDs stay the same as in the config backlog.
 
 ## P1: Usage and prompt endpoint (Level 3 data)
 
-- S3-014-B: [ ] Add token usage to `LLMResult` (`input_tokens`, `output_tokens`), filled from `response.usage` in both adapters. For streaming, read it from the final message (Anthropic) or `stream_options={"include_usage": True}` (OpenAI). Include it in the chat `final` event and in `EstimationResponse`. This overlaps with MON-003, so keep the names compatible.
+- S3-014-B: [x] Add token usage to `LLMResult` (`input_tokens`, `output_tokens`), filled from `response.usage` in both adapters. For streaming, read it from the final message (Anthropic) or `stream_options={"include_usage": True}` (OpenAI). Include it in the chat `final` event and in `EstimationResponse`. This overlaps with MON-003, so keep the names compatible. Done as `llm_calls` in the chat `final` event and `EstimationResponse`, with the same field names as the logs (`tokens_in`, `tokens_out`) instead of `input_tokens` and `output_tokens`.
 - S3-015-B: [ ] Add `GET /api/v1/prompt/active` returning the prompt version, the system prompt text and the example estimations. This exposes the prompt, so SEC-002 applies before any public exposure.
 
 ## P2: Refinement prompt, round cap, tests, container

@@ -4,6 +4,9 @@
 - llm_call_failed: the provider returned an error or an unusable reply
 - llm_call_cancelled: the caller stopped before the reply ended
 
+Each call also produces an LLMCallRecord, which is returned to the caller: in
+LLMResult.call or StreamStats.record, and in LLMError.call when the call fails.
+
 With content logging allowed, llm_call_content adds the prompt and the reply. The span
 always has them.
 """
@@ -19,6 +22,7 @@ from app.config import get_server_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
 from app.observability.spans import AppSpan, iterate_in_span
+from app.schemas.llm_call import LLMCallRecord
 from app.services.llm.attempts import RetryCounter, counting
 from app.services.llm.base import (
     LLMAdapter,
@@ -29,6 +33,7 @@ from app.services.llm.base import (
     TokenUsage,
 )
 from app.services.llm.cost import compute_cost
+from app.services.llm.errors import LLMError
 
 logger = get_logger(__name__)
 
@@ -57,10 +62,12 @@ class LoggedAdapter(LLMAdapter):
             call.cancelled(None)
             raise
         except Exception as exc:
-            call.failed(exc, getattr(exc, "usage", None))
+            record = call.failed(exc, getattr(exc, "usage", None))
+            if isinstance(exc, LLMError):
+                exc.call = record
             raise
-        call.completed(result.usage, result.data.model_dump_json())
-        return result
+        record = call.completed(result.usage, result.data.model_dump_json())
+        return result.model_copy(update={"call": record})
 
     async def stream(
         self,
@@ -83,14 +90,16 @@ class LoggedAdapter(LLMAdapter):
                     yield piece
         except (asyncio.CancelledError, GeneratorExit):
             # The client disconnected, or the caller rejected the reply and stopped
-            call.cancelled(stats.usage, "".join(pieces))
+            stats.record = call.cancelled(stats.usage, "".join(pieces))
             raise
         except Exception as exc:
-            call.failed(
+            stats.record = call.failed(
                 exc, getattr(exc, "usage", None) or stats.usage, "".join(pieces)
             )
+            if isinstance(exc, LLMError):
+                exc.call = stats.record
             raise
-        call.completed(stats.usage, "".join(pieces))
+        stats.record = call.completed(stats.usage, "".join(pieces))
 
 
 async def _counted(
@@ -131,24 +140,31 @@ class _Call:
         if self.time_to_first_token_ms is None:
             self.time_to_first_token_ms = self._elapsed_ms()
 
-    def completed(self, usage: TokenUsage | None, reply: str | None) -> None:
+    def completed(self, usage: TokenUsage | None, reply: str | None) -> LLMCallRecord:
         self.span.completed()
-        self._finish(logger.info, "llm_call_completed", usage, reply)
+        return self._finish(
+            logger.info, "llm_call_completed", "completed", usage, reply
+        )
 
-    def cancelled(self, usage: TokenUsage | None, reply: str | None = None) -> None:
+    def cancelled(
+        self, usage: TokenUsage | None, reply: str | None = None
+    ) -> LLMCallRecord:
         self.span.cancelled()
-        self._finish(logger.info, "llm_call_cancelled", usage, reply)
+        return self._finish(
+            logger.info, "llm_call_cancelled", "cancelled", usage, reply
+        )
 
     def failed(
         self, exc: Exception, usage: TokenUsage | None, reply: str | None = None
-    ) -> None:
+    ) -> LLMCallRecord:
         self.span.failed(exc)
         # The provider's HTTP status, when its SDK error has one
         http_status = getattr(exc.__cause__, "status_code", None)
         self.span.set(http_status=http_status)
-        self._finish(
+        return self._finish(
             logger.warning,
             "llm_call_failed",
+            "failed",
             usage,
             reply,
             error_type=type(exc).__name__,
@@ -157,7 +173,7 @@ class _Call:
             error_detail=str(exc),
         )
 
-    def _finish(self, log, event, usage, reply, **extra) -> None:
+    def _finish(self, log, event, outcome, usage, reply, **extra) -> LLMCallRecord:
         adapter = self.adapter
         # Includes any retries made by the provider SDK. One value for log and span.
         latency_ms = self._elapsed_ms()
@@ -203,4 +219,17 @@ class _Call:
             event,
             **{**self.context, **details, **tokens, "latency_ms": latency_ms},
             **extra,
+        )
+        # The same values as the log. Fields are named one by one or come from the two
+        # dicts above, so error_detail in `extra` cannot get in.
+        return LLMCallRecord(
+            **details,
+            **tokens,
+            latency_ms=latency_ms,
+            outcome=outcome,
+            error_type=extra.get("error_type"),
+            http_status=extra.get("http_status"),
+            operation=self.context.get("operation"),
+            prompt_version=self.context.get("prompt_version"),
+            request_id=self.context.get("request_id"),
         )

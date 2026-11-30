@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 
 from app.config import get_service_settings
+from app.schemas.llm_call import LLMCallRecord
 
 
 class ChatRequest(BaseModel):
@@ -79,6 +80,10 @@ class ChatFinal(BaseModel):
     model: str
     provider: str
     fallback_used: bool = False
+    llm_calls: list[LLMCallRecord] = Field(
+        default_factory=list,
+        description="One entry for each LLM call of this round, in order",
+    )
 
 
 ChatEvent = ChatDelta | ChatFinal

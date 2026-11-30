@@ -8,7 +8,12 @@ from structlog.contextvars import bound_contextvars, clear_contextvars
 from app.config import get_server_settings
 from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
 from app.schemas.estimation import EstimationOutputData
-from app.services.llm import LLMInvalidResponse, LLMUnavailable, TokenUsage
+from app.services.llm import (
+    LLMInvalidResponse,
+    LLMUnavailable,
+    StreamStats,
+    TokenUsage,
+)
 from app.services.llm.logged_adapter import LoggedAdapter
 from tests.helpers.llm import FakeAdapter, drain, sample_estimate
 from tests.helpers.logs import events_named
@@ -213,3 +218,58 @@ def test_content_appears_at_debug_in_development(monkeypatch, caplog):
     assert content[1]["reply"] == "SECRET-REPLY"
     [failed] = events_named(caplog, "llm_call_failed")
     assert failed["error_detail"] == "quotes SECRET-REPLY"
+
+
+def assert_record_matches_log(record, event):
+    """Every record field that the log also has must hold the same value."""
+    fields = record.model_dump()
+    shared = fields.keys() & event.keys()
+    assert {"latency_ms", "tokens_in", "cost_usd", "provider"} <= shared
+    assert {key: fields[key] for key in shared} == {key: event[key] for key in shared}
+
+
+def test_result_carries_the_same_record_as_the_log(caplog):
+    with bound_contextvars(request_id="r-1", operation="estimate"):
+        result = generate(wrap(sonnet(reply=sample_estimate())))
+
+    [event] = call_events(caplog)
+    assert_record_matches_log(result.call, event)
+    assert (result.call.outcome, result.call.request_id) == ("completed", "r-1")
+
+
+def test_error_carries_the_record_of_the_failed_call(caplog):
+    error = LLMInvalidResponse("bad", usage=TokenUsage(10, 0, 0, 5))
+
+    with pytest.raises(LLMInvalidResponse) as caught:
+        generate(wrap(sonnet(error=error)))
+
+    [event] = call_events(caplog)
+    assert_record_matches_log(caught.value.call, event)
+    assert caught.value.call.outcome == "failed"
+
+
+def test_stream_stats_carry_the_record(caplog):
+    stats = StreamStats()
+    adapter = wrap(sonnet(stream_chunks=("a",)))
+
+    asyncio.run(drain(adapter.stream(PROMPT, MESSAGES, stats), []))
+
+    [event] = call_events(caplog)
+    assert_record_matches_log(stats.record, event)
+    assert stats.record.time_to_first_token_ms is not None
+
+
+def test_records_never_hold_content_even_when_logs_may(monkeypatch):
+    # The records reach API clients, so the logging setting must not affect them
+    set_env(monkeypatch, "development", "DEBUG")
+    stats = StreamStats()
+    streamed = wrap(sonnet(stream_chunks=("SECRET-REPLY",)))
+    asyncio.run(drain(streamed.stream(PROMPT, MESSAGES, stats), []))
+    success = generate(wrap(sonnet(reply=sample_estimate()))).call
+    with pytest.raises(LLMInvalidResponse) as caught:
+        generate(wrap(sonnet(error=LLMInvalidResponse("quotes SECRET-REPLY"))))
+
+    for record in (stats.record, success, caught.value.call):
+        dumped = record.model_dump_json()
+        assert "SECRET" not in dumped
+        assert "UI/UX design" not in dumped

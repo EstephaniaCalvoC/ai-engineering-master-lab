@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 from app.config import get_service_settings
+from app.schemas.llm_call import LLMCallRecord
 
 
 class EstimationRequest(BaseModel):
@@ -144,3 +145,5 @@ class EstimationResponse(BaseModel):
     system_prompt_version: str
     # True when the main provider failed and the fallback provider produced this estimate
     fallback_used: bool = False
+    # One entry for each LLM call made for this estimate, in order
+    llm_calls: list[LLMCallRecord] = Field(default_factory=list)

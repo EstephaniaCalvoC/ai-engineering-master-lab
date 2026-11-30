@@ -21,7 +21,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
 # Application code. The frontend needs no secrets, only API_BASE_URL at run time.
-COPY streamlit_app.py api_client.py estimate.py pricing.py ./
+COPY streamlit_app.py api_client.py estimate.py pricing.py metadata.py ./
 
 USER app
 

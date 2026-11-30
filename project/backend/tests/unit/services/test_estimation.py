@@ -5,6 +5,7 @@ import logging
 import pytest
 
 from app.config import get_service_settings
+from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
 from app.context.estimation.estimation_system_prompt import ACTIVE_PROMPT_VERSION
 from app.schemas.estimation import (
     Contingency,
@@ -19,6 +20,7 @@ from app.services.llm import (
     LLMRateLimited,
     LLMUnavailable,
 )
+from app.services.llm.logged_adapter import LoggedAdapter
 from tests.helpers.llm import FakeAdapter, drain, sample_estimate
 from tests.helpers.logs import events_named
 
@@ -91,6 +93,8 @@ def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
         "provider": "fake",
         "system_prompt_version": ACTIVE_PROMPT_VERSION,
         "fallback_used": False,
+        # FakeAdapter is not wrapped in LoggedAdapter, so there are no records
+        "llm_calls": [],
     }
     assert len(fake.calls) == 1
     system_prompt, user_message, response_model = fake.calls[0]
@@ -313,3 +317,61 @@ def test_stream_estimation_text_propagates_fallback_error_when_both_fail(
 
     assert len(main.stream_calls) == 1
     assert len(fallback.stream_calls) == 1
+
+
+def logged(inner, *, fallback_used=False):
+    return LoggedAdapter(
+        inner, prices=PriceCatalog(DEFAULT_PRICES_FILE), fallback_used=fallback_used
+    )
+
+
+def use_logged_adapters(service, monkeypatch, main, fallback):
+    monkeypatch.setattr(service, "llm", logged(main))
+    monkeypatch.setattr(service, "fallback_llm", logged(fallback, fallback_used=True))
+
+
+def summary(calls):
+    return [(c.provider, c.outcome, c.error_type, c.fallback_used) for c in calls]
+
+
+FAILED_THEN_FALLBACK = [
+    ("anthropic", "failed", "LLMUnavailable", False),
+    ("openai", "completed", None, True),
+]
+
+
+def test_estimate_reports_the_failed_attempt_and_the_fallback(
+    estimation_service, monkeypatch
+):
+    use_logged_adapters(
+        estimation_service,
+        monkeypatch,
+        FakeAdapter(provider="anthropic", error=LLMUnavailable("down")),
+        FakeAdapter(reply=sample_estimate(), provider="openai"),
+    )
+
+    result = asyncio.run(estimation_service.generate_estimation("A" * 120))
+
+    calls = result["llm_calls"]
+    assert summary(calls) == FAILED_THEN_FALLBACK
+    assert {call.operation for call in calls} == {"estimate"}
+    assert {call.prompt_version for call in calls} == {ACTIVE_PROMPT_VERSION}
+
+
+def test_stream_records_the_failed_attempt_and_the_fallback(
+    estimation_service, monkeypatch
+):
+    use_logged_adapters(
+        estimation_service,
+        monkeypatch,
+        FakeAdapter(provider="anthropic", error=LLMUnavailable("down")),
+        FakeAdapter(provider="openai", stream_chunks=("ok",)),
+    )
+    route = estimation_service.StreamRoute()
+
+    pieces = asyncio.run(
+        collect(estimation_service.stream_with_fallback("prompt", [], route))
+    )
+
+    assert pieces == ["ok"]
+    assert summary(route.calls) == FAILED_THEN_FALLBACK

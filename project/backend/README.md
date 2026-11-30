@@ -91,6 +91,7 @@ estimator-cag/
 │       ├── __init__.py
 │       ├── estimation.py
 │       ├── chat.py           ← Chat request and events
+│       ├── llm_call.py       ← Metadata of one LLM call, used in logs, spans and responses
 │       ├── estimation_system_prompt.py  ← SystemPrompt (JSON or markdown examples) and the example models
 │       └── refinement_prompt.py  ← RefinementPrompt (version and template)
 │
@@ -318,17 +319,31 @@ The frontend must use the same value. To change the key, update both and restart
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/v1/estimate` | Takes the project transcription (`transcription`, within `MIN_TRANSCRIPTION_LENGTH` and `MAX_TRANSCRIPTION_LENGTH`, by default 100 to 20,000 characters) and returns the estimation as text (`estimation`), the same estimate as structured data (`estimation_output_data`: `phases` with their `tasks` (`name`, `role`, `hours`) and `hours`, `team`, `duration`, `contingency` (`percent`, `reason`), `task_hours`, `contingency_hours` and `total_hours`, which is task hours plus contingency), the provider and model used, the system prompt version (`system_prompt_version`) that produced it, and `fallback_used` (`true` when the main provider failed with a rate-limit or availability error and the fallback provider handled the request). |
+| `POST` | `/api/v1/estimate` | Takes the project transcription (`transcription`, within `MIN_TRANSCRIPTION_LENGTH` and `MAX_TRANSCRIPTION_LENGTH`, by default 100 to 20,000 characters) and returns the estimation as text (`estimation`), the same estimate as structured data (`estimation_output_data`: `phases` with their `tasks` (`name`, `role`, `hours`) and `hours`, `team`, `duration`, `contingency` (`percent`, `reason`), `task_hours`, `contingency_hours` and `total_hours`, which is task hours plus contingency), the provider and model used, the system prompt version (`system_prompt_version`) that produced it, `fallback_used` (`true` when the main provider failed with a rate-limit or availability error and the fallback provider handled the request) and `llm_calls` (see [LLM call metadata](#llm-call-metadata)). |
 | `POST` | `/api/v1/estimate/chat` | One round of the refinement chat, as Server-Sent Events (`delta`, then `final` or `error`). The first round takes `{"transcription"}`. The `final` event returns a `session_id`; later rounds take only `{"session_id", "answer"}`. See [Refinement chat](#refinement-chat). |
 | `GET` | `/health` | Health check. Returns `200 OK` with `{"status": "healthy"}` when the server is running. |
 
 ### Refinement chat
 
-The backend keeps each conversation and sends all of it to the model on every round. The client sends only the new message. The model asks questions until it can write the project context, in at most `MAX_CLARIFICATION_ROUNDS` rounds. The `final` event has `session_id`, `round`, `status` (`questions` or `context`), `project_context`, `model`, `provider` and `fallback_used`.
+The backend keeps each conversation and sends all of it to the model on every round. The client sends only the new message. The model asks questions until it can write the project context, in at most `MAX_CLARIFICATION_ROUNDS` rounds. The `final` event has `session_id`, `round`, `status` (`questions` or `context`), `project_context`, `model`, `provider`, `fallback_used` and `llm_calls` (see [LLM call metadata](#llm-call-metadata)).
 
 A round is saved only if it succeeds, so after an `error` event the same request can be sent again. A round that cannot start gets an HTTP error whose `detail[].type` is `too_short`, `too_long`, `invalid_round` or `extra_forbidden` (422), `session_not_found` (404), or `session_closed` or `session_busy` (409).
 
 Sessions are kept in memory: they expire one hour after their last successful round, at most 100 are kept, and a restart drops them. Run a single server process; several workers or instances need a shared store. Sessions aren't tied to a client: anyone who has the API key and a `session_id` can continue that conversation. Session IDs are random and hard to guess.
+
+### LLM call metadata
+
+`llm_calls`, in the chat `final` event and in the estimate response, has one entry for each LLM call of the request, in order. There are two when the main provider failed and the fallback answered. Each entry has the values of the call's `llm_call_*` log event:
+
+- `provider`, `model`, `operation`, `prompt_version` and `request_id`.
+- `outcome` (`completed`, `failed` or `cancelled`), `error_type` (the error's class name) and `http_status`.
+- `latency_ms`, `time_to_first_token_ms` (streamed calls only), `retry_count` and `fallback_used`.
+- `tokens_in`, `tokens_cache_read`, `tokens_cache_write`, `tokens_out` and `cache_hit`.
+- `cost_input_usd`, `cost_cache_read_usd`, `cost_cache_write_usd`, `cost_output_usd` and `cost_usd`.
+
+`null` means unknown, not zero. The entries never hold prompts, transcriptions, replies or error messages, whatever the logging settings are (`app/schemas/llm_call.py`). They do show the client which models are used and what each call costs.
+
+Calls of a request that fails completely are not returned: the chat `error` event and the HTTP errors have no `llm_calls`. Use the logs or traces to see them.
 
 Example estimate request:
 

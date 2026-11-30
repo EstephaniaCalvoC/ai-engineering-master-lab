@@ -3,10 +3,12 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
 from app.schemas.chat import ChatDelta, ChatFinal
 from app.services.chat_sessions import ChatSessionStore
 from app.services.llm import LLMInvalidResponse, LLMRateLimited, LLMUnavailable
-from tests.helpers.llm import FakeAdapter
+from app.services.llm.logged_adapter import LoggedAdapter
+from tests.helpers.llm import FakeAdapter, sample_estimate
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -74,6 +76,7 @@ def test_chat_streams_delta_events_then_final_event(
                 "model": "m",
                 "provider": "anthropic",
                 "fallback_used": False,
+                "llm_calls": [],
             },
         ),
     ]
@@ -108,6 +111,7 @@ def test_chat_final_event_carries_the_project_context(
             "model": "m",
             "provider": "openai",
             "fallback_used": True,
+            "llm_calls": [],
         },
     )
 
@@ -223,3 +227,37 @@ def test_chat_conversation_over_http_until_the_context_closes_it(
     _, third = post((), session_id=session_id, answer="more")
     assert third.status_code == 409
     assert third.json()["detail"][0]["type"] == "session_closed"
+
+
+def test_chat_and_estimate_responses_carry_the_call_records(
+    main_llm, auth_headers, monkeypatch
+):
+    import app.services.estimation as estimation_service
+    from app.main import app
+    from app.services import refinement
+
+    monkeypatch.setattr(refinement, "session_store", ChatSessionStore())
+    monkeypatch.setattr(estimation_service, "fallback_llm", None)
+    client = TestClient(app, headers=auth_headers)
+
+    def use(**kwargs):
+        adapter = LoggedAdapter(
+            FakeAdapter(**kwargs),
+            prices=PriceCatalog(DEFAULT_PRICES_FILE),
+            fallback_used=False,
+        )
+        monkeypatch.setattr(estimation_service, "llm", adapter)
+
+    use(stream_chunks=("STATUS: context\n", "## Goal"))
+    chat = client.post("/api/v1/estimate/chat", json={"transcription": "A" * 120})
+    use(reply=sample_estimate())
+    estimate = client.post("/api/v1/estimate", json={"transcription": "A" * 120})
+
+    for body, response, operation in (
+        (parse_sse(chat.text)[-1][1], chat, "chat"),
+        (estimate.json(), estimate, "estimate"),
+    ):
+        [call] = body["llm_calls"]
+        assert (call["operation"], call["outcome"]) == (operation, "completed")
+        assert call["request_id"] == response.headers["X-Request-ID"]
+        assert not {"system_prompt", "messages", "reply", "error_detail"} & call.keys()

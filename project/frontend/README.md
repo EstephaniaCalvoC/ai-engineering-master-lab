@@ -19,6 +19,10 @@ A Streamlit chat for the software estimator, with an editable estimate. It talks
   You set every price. The model suggests none, and your rates and costs are never sent to the backend.
 
   There is no project summary, because the estimate doesn't include one.
+- **Show metadata** appears after the first reply and opens a sidebar with the LLM calls, grouped into **Refinement step** and **Estimation step**. Each step has its totals and one **Call N** section per reply, with latency, retries, tokens, cache, cost and the request ID. When the fallback answered, the section shows both attempts.
+  - `—` means unknown, not zero. A total that leaves out unknown values says how many, such as `(+ 1 unknown)`. The mock has no prices, so a dry run shows no cost.
+  - Replies that fail completely are not listed, so the totals can be lower than what you are billed. The backend logs and traces have every call.
+  - The button is disabled while a call runs, because clicking it would interrupt the call. On desktop it is the only way to show or hide the sidebar.
 - **Download .md** saves the edited estimate. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
 - Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first.
 
@@ -58,7 +62,7 @@ API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py --serve
 
 ### Container
 
-The `Dockerfile` copies only `streamlit_app.py`, `api_client.py`, `estimate.py` and `pricing.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
+The `Dockerfile` copies only `streamlit_app.py`, `api_client.py`, `estimate.py`, `pricing.py` and `metadata.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
 
 ## Test
 

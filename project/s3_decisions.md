@@ -86,3 +86,16 @@ This file lists each place where the build differs from the exercise text, with 
 - **Why:** an estimate used to quote a project needs a price, and prices are the company's decision, not the model's.
 - **Effect:** the estimate's response format changed (prompt 2.0.0), so the backend and frontend must be released together.
 
+### 11. LLM metadata side panel
+
+- **Exercise:** the sidebar shows metrics for the last call (Level 3).
+- **We do:** a sidebar that a button shows and hides, with every successful call grouped by step (refinement and estimation) and totals per step.
+- **Why:** comparing rounds and seeing what each step costs is more useful than the last call alone.
+- **Design choices:**
+  - **One record per call.** `LLMCallRecord` feeds the log, the span and the API, so they can't disagree. It lists its fields and rejects others, so content can't get into a response by default.
+  - **A list per request.** A fallback means two calls for one reply, and the failed one is worth seeing.
+  - **Returned with the reply.** There is no endpoint to fetch metadata later, which would need storage on the server.
+  - **Totals never hide gaps.** They add the known values and say how many calls are unknown. An unavailable provider reports no usage, so showing no total at all would hide most totals after a fallback.
+  - **One owner for the panel's state.** Streamlit's own collapse control kept the sidebar collapsed after the app's button showed it again. `initial_sidebar_state="locked"` removes that control on desktop. On narrow screens Streamlit keeps its own toggle.
+  - **No clicks during a call.** A click reruns a Streamlit script and would interrupt the call, so the button is disabled while one runs.
+- **Left for later:** calls of requests that fail completely (S3-029).

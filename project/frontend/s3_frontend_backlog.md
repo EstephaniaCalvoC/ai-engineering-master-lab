@@ -20,7 +20,7 @@ Items are sorted by priority. IDs stay the same as in the config backlog.
 - S3-013-F: [x] Export the edited estimate as Markdown (changed from JSON) with `st.download_button`. This is the only "save" in this session.
 - Pricing (roles per task, rates, contingency, other costs and capacity) follows [../s3_pricing_plan.md](../s3_pricing_plan.md).
 - S3-015-F: [ ] Sidebar (`st.sidebar`): show the system prompt and the examples from `GET /api/v1/prompt/active` as read-only text.
-- S3-016-F: [ ] Sidebar metrics for the last call of each endpoint: model, input tokens, output tokens (from the chat `final` event and the estimate response) and response time (`time.perf_counter()`). Only the last call of each is shown.
+- S3-016-F: [x] Sidebar metrics for the last call of each endpoint: model, input tokens, output tokens (from the chat `final` event and the estimate response) and response time (`time.perf_counter()`). Only the last call of each is shown. Built as the metadata side panel (s3_decisions.md, item 11): it keeps every successful call instead of only the last, adds totals per step, and shows the latency measured by the backend instead of `time.perf_counter()` in the frontend.
 
 ## P2: Clarification loop, tests, container
 

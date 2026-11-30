@@ -21,6 +21,17 @@ from estimate import (
     team_settings,
     to_markdown,
 )
+from metadata import (
+    ESTIMATION,
+    REFINEMENT,
+    STEPS,
+    attempt_title,
+    call_sections,
+    history_entry,
+    markdown_table,
+    step_entries,
+    totals,
+)
 from pricing import FULL_TIME_WEEKLY_HOURS, PART_TIME_WEEKLY_HOURS, format_usd
 
 load_dotenv(Path(__file__).with_name(".env"))
@@ -28,7 +39,10 @@ API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
 # Secret: never show it, log it or put it in st.session_state
 BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "").strip()
 
-st.set_page_config(page_title="Software Estimator")
+# "locked" removes Streamlit's own collapse control on desktop, so only our button shows
+# and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
+# showed it again.
+st.set_page_config(page_title="Software Estimator", initial_sidebar_state="locked")
 st.title("Software Estimator")
 
 # The backend only accepts printable ASCII keys, and other text cannot go in a header
@@ -55,12 +69,47 @@ st.session_state.setdefault("phases", [])
 st.session_state.setdefault("team_settings", {})
 st.session_state.setdefault("estimate_requested", False)
 st.session_state.setdefault("estimate_error", None)
+# One entry for each successful call to the backend, for the metadata panel
+st.session_state.setdefault("llm_history", [])
+st.session_state.setdefault("show_metadata", False)
 
 
 def request_estimate() -> None:
     # Runs before the rerun, so the button is already disabled while the call runs
     st.session_state.estimate_requested = True
     st.session_state.estimate_error = None
+
+
+def record_metadata(step: str, response: dict) -> None:
+    if entry := history_entry(step, response):
+        st.session_state.llm_history.append(entry)
+
+
+def toggle_metadata() -> None:
+    # Runs before the rerun, so the button's label and the panel change together
+    st.session_state.show_metadata = not st.session_state.show_metadata
+
+
+def show_metadata_panel(history: list[dict]) -> None:
+    st.title("Metadata", anchor=False)
+    for step, title in STEPS:
+        entries = step_entries(history, step)
+        if not entries:
+            continue
+        st.header(title, anchor=False)
+        st.markdown("**Step totals**")
+        st.markdown(markdown_table(totals(entries)))
+        for number, entry in enumerate(entries, 1):
+            calls = entry["llm_calls"]
+            # The key keeps an expander open when a new call changes the page
+            with st.expander(f"Call {number}", key=f"metadata_{step}_{number}"):
+                for attempt, call in enumerate(calls, 1):
+                    # Expanders cannot be nested, so each attempt is a plain block
+                    prefix = f"Attempt {attempt}: " if len(calls) > 1 else ""
+                    st.markdown(f"**{prefix}{attempt_title(call)}**")
+                    for section, rows in call_sections(call):
+                        st.caption(section)
+                        st.markdown(markdown_table(rows))
 
 
 def with_id(phase: dict) -> dict:
@@ -79,6 +128,7 @@ def generate_estimate() -> None:
     except ChatClientError as exc:
         st.session_state.estimate_error = str(exc)
     else:
+        record_metadata(ESTIMATION, result)
         st.session_state.estimate = result["estimation_output_data"]
         st.session_state.phases = [
             with_id(phase) for phase in phase_sections(st.session_state.estimate)
@@ -366,6 +416,31 @@ def show_estimate_editor(data: dict) -> None:
     )
 
 
+if st.session_state.context_ready:
+    placeholder = "The project context is ready. Reload the page to start over."
+elif st.session_state.session_id:
+    placeholder = "Answer the questions"
+else:
+    placeholder = "Paste a meeting transcript"
+
+# Read first, so the metadata button knows whether a call is about to start. The input
+# stays pinned to the bottom of the page.
+prompt = st.chat_input(placeholder, disabled=st.session_state.context_ready)
+
+# Drawn before any call, so both are up to date while the call runs
+if st.session_state.llm_history:
+    st.button(
+        "Hide metadata" if st.session_state.show_metadata else "Show metadata",
+        key="toggle_metadata",
+        icon=":material/analytics:",
+        on_click=toggle_metadata,
+        # A click reruns the script, which would interrupt the call that is running
+        disabled=bool(prompt) or st.session_state.estimate_requested,
+    )
+    if st.session_state.show_metadata:
+        with st.sidebar:
+            show_metadata_panel(st.session_state.llm_history)
+
 for message in st.session_state.messages:
     with st.chat_message(message["role"]):
         if message.get("is_error"):
@@ -389,14 +464,7 @@ if st.session_state.context_ready:
         if st.session_state.estimate_requested:
             generate_estimate()
 
-if st.session_state.context_ready:
-    placeholder = "The project context is ready. Reload the page to start over."
-elif st.session_state.session_id:
-    placeholder = "Answer the questions"
-else:
-    placeholder = "Paste a meeting transcript"
-
-if prompt := st.chat_input(placeholder, disabled=st.session_state.context_ready):
+if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user"):
         st.markdown(prompt)
@@ -421,6 +489,7 @@ if prompt := st.chat_input(placeholder, disabled=st.session_state.context_ready)
         else:
             st.session_state.messages.append({"role": "assistant", "content": reply})
             st.session_state.last_final = stream.final
+            record_metadata(REFINEMENT, stream.final)
             st.session_state.session_id = stream.final["session_id"]
             st.session_state.context_ready = stream.final["status"] == "context"
     # Redraws the input with the placeholder for the new state

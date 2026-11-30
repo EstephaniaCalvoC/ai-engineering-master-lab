@@ -5,6 +5,8 @@ from typing import Generic, Literal, TypedDict, TypeVar
 
 from pydantic import BaseModel, ConfigDict
 
+from app.schemas.llm_call import LLMCallRecord
+
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
 # Default number of SDK retries on transient provider errors (429, 5xx, timeouts).
@@ -35,6 +37,8 @@ class StreamStats:
     """What is only known once a stream ends. The adapter fills it in."""
 
     usage: TokenUsage | None = None
+    # Set by LoggedAdapter when the stream ends, however it ends
+    record: LLMCallRecord | None = None
 
 
 class LLMResult(BaseModel, Generic[ModelT]):
@@ -46,6 +50,8 @@ class LLMResult(BaseModel, Generic[ModelT]):
     model: str
     provider: str
     usage: TokenUsage | None = None
+    # Set by LoggedAdapter
+    call: LLMCallRecord | None = None
 
 
 class LLMAdapter(ABC):
