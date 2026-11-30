@@ -78,7 +78,9 @@ def render_estimation(estimate: EstimationOutputData) -> str:
     n = 0
     phase_blocks = []
     for phase in estimate.phases:
-        lines = [f"**{phase.name}** ({format_hours(phase.hours)} hours)"]
+        # Without the blank line, Markdown joins a list that does not start at 1 to the
+        # phase line
+        lines = [f"**{phase.name}** ({format_hours(phase.hours)} hours)", ""]
         for task in phase.tasks:
             n += 1
             lines.append(f"{n}. {task.name}: {format_hours(task.hours)} hours")
@@ -94,12 +96,13 @@ def render_estimation(estimate: EstimationOutputData) -> str:
         if duration.min_weeks == duration.max_weeks
         else f"{duration.min_weeks}–{duration.max_weeks} weeks"
     )
+    # A blank line between the totals, so Markdown shows each on its own line
     return (
         "## Estimate\n"
         "### Task breakdown:\n"
         f"{tasks}\n\n"
-        f"**Total estimate: {format_hours(estimate.total_hours)} hours**\n"
-        f"**Recommended team: {team}**\n"
+        f"**Total estimate: {format_hours(estimate.total_hours)} hours**\n\n"
+        f"**Recommended team: {team}**\n\n"
         f"**Estimated duration: {weeks}**\n"
     )
 

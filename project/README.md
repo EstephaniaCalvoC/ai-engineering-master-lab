@@ -1,6 +1,6 @@
 # Software estimator
 
-A chat that refines a meeting transcript into a project context. It has two parts:
+A chat that refines a meeting transcript into a project context, then creates an estimate you can edit and download as Markdown. It has two parts:
 
 | Folder | Part | Details |
 |---|---|---|
@@ -28,7 +28,20 @@ Run `make dry-run` again after changing the code. A restart of the backend drops
 
 To try the error states, see the failure markers in [Dry run](backend/README.md#dry-run-mock-llm).
 
+## Local testing with real providers
+
+**Calls are billed.** This uses `docker-compose.real.yml`, which reads its settings and keys from `backend/.env` and `frontend/.env`. `BACKEND_API_KEY` must match in both. From this folder:
+
+```bash
+make real-up     # build and start in the background, and wait until the backend is healthy
+make real-down   # stop and remove the containers (images are kept)
+```
+
+The app is at http://localhost:8501 and the backend at http://127.0.0.1:8001. Both are reachable from this machine only; keep it that way. Tracing is off unless you run `make real-up TRACING_ENABLED=true`, and traces include prompts and replies.
+
 ## Network access
+
+These are the dry-run settings.
 
 | Service | Port | Reachable from |
 |---|---|---|

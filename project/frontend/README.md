@@ -1,19 +1,27 @@
 # Estimator frontend
 
-A Streamlit chat for the software estimator. It talks to the backend over HTTP and needs no provider API keys. It does need the backend's own key, `BACKEND_API_KEY`.
+A Streamlit chat for the software estimator, with an editable estimate. It talks to the backend over HTTP and needs no provider API keys. It does need the backend's own key, `BACKEND_API_KEY`.
 
 **Don't expose this app beyond your own machine.** It has no login, and it adds the backend key itself, so anyone who can open it can use the backend (SEC-006).
 
 ## What this version does
 
 - Streams the replies of `POST /api/v1/estimate/chat`: clarifying questions, or the refined project context.
-- Keeps the conversation on screen for the browser session. Reloading the page clears it and starts a new conversation.
+- When the project context is ready, shows **Generate estimate**. It sends the context to `POST /api/v1/estimate`.
+- Shows the result only as an editable **Proposed Estimation**:
+  - **Phases and Tasks:** a heading, name field and task table for each phase. **Add phase** adds a phase with one empty row, and the trash icon next to a phase heading deletes that phase and its tasks after you confirm. A new phase with no name and no tasks is left out.
+  - **Team:** a table of roles.
+  - **Time:** the minimum and maximum weeks, with the total hours and total weeks, recalculated after each edit.
+
+  There is no project summary, because the estimate doesn't include one.
+- **Download .md** saves the edited estimate. It is disabled while a field is invalid, and the problems are listed with their table row.
+- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, so download the file first.
+
+The downloaded file holds your edited version, in the same sections. The backend's `estimation` text is not shown. Nothing is saved on the backend. The context is sent in the `transcription` field until the backend renames it (S3-027-B), so the transcription length limits apply to it too.
 
 The backend keeps the conversation and sends all of it to the model. The app sends only the new message: the transcript first, then each answer with the `session_id` from the previous reply. The transcript and your answers together must fit the backend's transcription length limits. When the project context is ready, the input is disabled.
 
 The backend keeps conversations in memory for up to an hour after the last reply. If it restarts or the conversation expires, the app asks you to paste the transcript again.
-
-Creating the estimate is not part of this version.
 
 ## Run
 
@@ -45,7 +53,7 @@ API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py --serve
 
 ### Container
 
-The `Dockerfile` copies only `streamlit_app.py` and `api_client.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
+The `Dockerfile` copies only `streamlit_app.py`, `api_client.py` and `estimate.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
 
 ## Test
 

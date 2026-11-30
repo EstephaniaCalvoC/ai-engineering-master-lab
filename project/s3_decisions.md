@@ -37,12 +37,12 @@ This file lists each place where the build differs from the exercise text, with 
 - **Why:** the key stays with the one process that calls the provider.
 - **Effect:** the requirement is met. The option of `st.secrets` is not used.
 
-### 4. What the chat shows as the estimate
+### 4. How the estimate is shown
 
 - **Exercise:** the estimate is displayed as an assistant message.
-- **We do:** after the user presses `Create estimate`, the chat keeps a text summary of the estimate as an assistant message (the backend's `estimation` text). Below it, the estimate is shown as editable fields.
-- **Why:** the exercise asks for the message, and the editor is what you asked for: the user changes the estimate directly, not by chatting with the model.
-- **Effect:** the literal requirement is met. The editor is an addition.
+- **We do:** after the user presses `Generate estimate`, the app shows only the editable Proposed Estimation, below the chat. The backend's `estimation` text is not shown, and the estimate is not an assistant message.
+- **Why:** showing the same estimate as text and as editable fields repeats it, and the text goes out of date after an edit.
+- **Effect:** this does not meet the Level 1 wording literally. The estimate is still shown on the chat page, and the chat replies are still assistant messages.
 
 ### 5. Streaming shows prose; the estimate is not streamed
 
@@ -77,4 +77,4 @@ This file lists each place where the build differs from the exercise text, with 
 - **Refinement loop and `Create estimate` step** (S3-017 to S3-019, S3-011, S3-027). This is the core of the chat, so it is no longer a cut candidate.
 - **Server-side chat sessions** (S3-018, D11). The exercise keeps the history in `st.session_state`. The frontend still does, to show it, but the copy the model receives is kept by the backend. It is held in memory, so a backend restart ends open conversations.
 - **Round cap and length limit** for the refinement loop (S3-018). The limit covers the transcript and all the user's answers.
-- **Editable estimate and JSON export** (S3-011 to S3-013). These are not required by the exercise and are the first candidates to cut if the Monday deadline is tight.
+- **Editable estimate and Markdown export** (S3-011 to S3-013). These are not required by the exercise and are the first candidates to cut if the Monday deadline is tight.

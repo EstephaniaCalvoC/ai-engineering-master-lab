@@ -1,5 +1,6 @@
 # Local testing with real providers. Calls are billed. Run from this folder (project/):
-#   docker compose -f docker-compose.real.yml up --build -d --wait
+#   make real-up      # build and start
+#   make real-down    # stop and remove the containers
 # A standalone file, not an override: docker-compose.yml forces the mock provider.
 #
 # For this machine only: both ports are bound to 127.0.0.1. Rate limiting (SEC-003) and

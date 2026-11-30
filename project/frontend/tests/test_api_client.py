@@ -3,7 +3,12 @@ import json
 import httpx
 import pytest
 
-from api_client import ChatClientError, ChatStream, parse_sse
+from api_client import (
+    ChatClientError,
+    ChatStream,
+    create_estimate,
+    parse_sse,
+)
 
 API_KEY = "test-backend-key-" + "x" * 32
 
@@ -137,3 +142,75 @@ def test_rejected_key_gives_a_clear_message_without_the_key():
 
     assert caught.value.code == "unauthorized"
     assert API_KEY not in str(caught.value)
+
+
+ESTIMATE = {
+    "estimation": "## Estimate",
+    "estimation_output_data": {"phases": [], "team": [], "duration": {}},
+}
+
+
+def call_estimate(handle) -> dict:
+    return create_estimate(
+        "http://test", "context", httpx.MockTransport(handle), api_key=API_KEY
+    )
+
+
+def test_create_estimate_sends_the_context_and_key():
+    sent = []
+
+    def handle(request):
+        sent.append(
+            (
+                request.url.path,
+                request.headers["X-API-Key"],
+                json.loads(request.content),
+            )
+        )
+        return httpx.Response(200, json=ESTIMATE)
+
+    assert call_estimate(handle) == ESTIMATE
+    assert sent == [("/api/v1/estimate", API_KEY, {"transcription": "context"})]
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "message"),
+    [
+        (401, {"detail": API_KEY}, "BACKEND_API_KEY"),
+        (422, {"detail": [{"msg": "too long"}]}, r"422\): too long"),
+        (429, {"detail": "Try later."}, r"429\): Try later"),
+        (503, {"detail": "Unavailable."}, r"503\): Unavailable"),
+    ],
+)
+def test_create_estimate_error_status_is_readable(status_code, body, message):
+    with pytest.raises(ChatClientError, match=message) as caught:
+        call_estimate(lambda request: httpx.Response(status_code, json=body))
+
+    assert API_KEY not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "not json",
+        "[]",
+        "{}",
+        '{"estimation": "x", "estimation_output_data": null}',
+        '{"estimation": "x", "estimation_output_data": {"phases": []}}',
+    ],
+)
+def test_create_estimate_invalid_reply_raises(body):
+    with pytest.raises(ChatClientError, match="invalid reply"):
+        call_estimate(lambda request: httpx.Response(200, text=body))
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [(httpx.ReadTimeout, "too long"), (httpx.ConnectError, "Could not reach")],
+)
+def test_create_estimate_network_failure_raises(error, message):
+    def fail(request):
+        raise error("failed", request=request)
+
+    with pytest.raises(ChatClientError, match=message):
+        call_estimate(fail)

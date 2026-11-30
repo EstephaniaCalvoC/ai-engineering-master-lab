@@ -1,4 +1,4 @@
-"""HTTP client for the backend refinement chat. No Streamlit code, so it can be tested alone."""
+"""HTTP client for the backend. No Streamlit code, so it can be tested alone."""
 
 import json
 from collections.abc import Iterable, Iterator
@@ -6,6 +6,7 @@ from collections.abc import Iterable, Iterator
 import httpx
 
 CHAT_PATH = "/api/v1/estimate/chat"
+ESTIMATE_PATH = "/api/v1/estimate"
 API_KEY_HEADER = "X-API-Key"
 UNAUTHORIZED_MESSAGE = (
     "The backend rejected the app's API key. "
@@ -13,10 +14,13 @@ UNAUTHORIZED_MESSAGE = (
 )
 # The read timeout is the longest allowed silence between two chunks, not the whole reply
 TIMEOUT = httpx.Timeout(10.0, read=120.0)
+# The estimate arrives in one piece, so the read timeout covers the whole generation,
+# including the backend's retries and fallback
+ESTIMATE_TIMEOUT = httpx.Timeout(10.0, read=300.0)
 
 
 class ChatClientError(Exception):
-    """A failed chat call. The message is safe to show to the user."""
+    """A failed backend call. The message is safe to show to the user."""
 
     def __init__(self, message: str, code: str | None = None):
         super().__init__(message)
@@ -107,6 +111,46 @@ class ChatStream:
 
         if self.final is None:
             raise ChatClientError("The reply was cut off before it finished.")
+
+
+def create_estimate(
+    base_url: str,
+    project_context: str,
+    transport: httpx.BaseTransport | None = None,
+    *,
+    api_key: str,
+) -> dict:
+    """Create the estimate from the refined project context. Raises ChatClientError."""
+    try:
+        with httpx.Client(
+            base_url=base_url,
+            headers={API_KEY_HEADER: api_key},
+            timeout=ESTIMATE_TIMEOUT,
+            transport=transport,
+        ) as client:
+            # The backend still names this field "transcription" (S3-027-B is pending)
+            response = client.post(
+                ESTIMATE_PATH, json={"transcription": project_context}
+            )
+        if response.status_code == httpx.codes.UNAUTHORIZED:
+            raise ChatClientError(UNAUTHORIZED_MESSAGE, "unauthorized")
+        if response.is_error:
+            raise _http_error(response)
+        result = response.json()
+        # Checked here, so the app never gets a reply it cannot show
+        if not (
+            isinstance(result["estimation"], str)
+            and {"phases", "team", "duration"}
+            <= result["estimation_output_data"].keys()
+        ):
+            raise ValueError("unexpected estimate shape")
+    except httpx.TimeoutException as exc:
+        raise ChatClientError("The backend took too long to answer.") from exc
+    except httpx.HTTPError as exc:
+        raise ChatClientError(f"Could not reach the backend at {base_url}.") from exc
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ChatClientError("The backend sent an invalid reply.") from exc
+    return result
 
 
 def _http_error(response: httpx.Response) -> ChatClientError:

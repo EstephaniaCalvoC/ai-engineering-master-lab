@@ -33,14 +33,18 @@ def test_render_estimation_produces_text_estimate(estimation_service):
         "## Estimate\n"
         "### Task breakdown:\n"
         "**Design** (40 hours)\n"
+        "\n"
         "1. UI/UX design: 40 hours\n"
         "\n"
         "**Development** (80 hours)\n"
+        "\n"
         "2. Backend API: 60 hours\n"
         "3. Authentication: 20 hours\n"
         "\n"
         "**Total estimate: 120 hours**\n"
+        "\n"
         "**Recommended team: 2 full-stack developer + 1 UX designer (part-time)**\n"
+        "\n"
         "**Estimated duration: 6–8 weeks**\n"
     )
 
