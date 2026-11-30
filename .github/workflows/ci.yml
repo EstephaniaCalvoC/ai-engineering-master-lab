@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "session_[0-9][0-9]"
+      - "refine/session_[0-9][0-9]"
+
+# The jobs only read the code. They get no secrets, so they can't call a real LLM.
+permissions:
+  contents: read
+
+# A newer push to a branch cancels the run still in progress for it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    name: Find projects
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      projects: ${{ steps.find.outputs.projects }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: find
+        run: python3 .github/scripts/discover_projects.py >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Lint and test (${{ matrix.project }})
+    needs: discover
+    if: needs.discover.outputs.projects != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      # One failing project must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.discover.outputs.projects) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.project }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: ${{ matrix.project }}/uv.lock
+      - name: Install dependencies
+        id: install
+        # --locked fails the run if uv.lock is out of date with pyproject.toml.
+        run: uv sync --locked
+      # The checks below all run once the install succeeds, so one run reports
+      # every failure.
+      - name: Lint
+        run: uv run --locked ruff check --output-format=github
+      - name: Check formatting
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: uv run --locked ruff format --check
+      - name: Unit tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # Integration tests are skipped unless explicitly enabled in pytest.
+        run: uv run --locked pytest
