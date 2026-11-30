@@ -5,6 +5,20 @@ on:
     branches:
       - "session_[0-9][0-9]"
       - "refine/session_[0-9][0-9]"
+    # A push that changes only these files skips CI: they don't affect lint or tests.
+    # It's an ignore list on purpose, so a new kind of file still triggers a run.
+    paths-ignore:
+      - "**/*.md"
+      - "s*_exercise.txt"
+      - "**/postman/**"
+      - "**/.agents/**"
+      - "**/.claude/skills/**"
+      - "**/.gitignore"
+      - "**/.dockerignore"
+      # Remove these if CI starts checking Docker or make.
+      - "**/Dockerfile"
+      - "**/Makefile"
+      - "project/docker-compose*.yml"
 
 # The jobs only read the code. They get no secrets, so they can't call a real LLM.
 permissions:
