@@ -1,4 +1,5 @@
-# Software estimator
+# Software estimator 
+[![CI](https://github.com/EstephaniaCalvoC/ai-engineering-master-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/EstephaniaCalvoC/ai-engineering-master-lab/actions/workflows/ci.yml)
 
 A chat that refines a meeting transcript into a project context, then creates an estimate you can edit, price in US dollars and download as Markdown. It has two parts:
 
