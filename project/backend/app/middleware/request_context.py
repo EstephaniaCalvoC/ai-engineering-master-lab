@@ -4,6 +4,7 @@ import time
 import uuid
 
 import structlog
+from opentelemetry import trace
 
 from app.config.logger import get_logger
 
@@ -50,6 +51,8 @@ class RequestContextMiddleware:
         # unhandled exception, written after this middleware, keeps the ID
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(request_id=request_id)
+        # FastAPI's HTTP span, which is current here when tracing is on
+        trace.get_current_span().set_attribute("request_id", request_id)
 
         # Stays 500 if the app fails before it starts a response
         status_code = 500

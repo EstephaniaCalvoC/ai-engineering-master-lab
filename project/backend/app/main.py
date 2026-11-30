@@ -32,6 +32,8 @@ app = FastAPI(
     description="Software estimation system with CAG Architecture",
     version="0.1.0",
     lifespan=lifespan,
+    # The container healthcheck calls /health every 30s, which would bury the real traces
+    telemetry={"exclude": lambda scope: scope["path"] == "/health"},
 )
 
 app.add_middleware(RequestContextMiddleware)

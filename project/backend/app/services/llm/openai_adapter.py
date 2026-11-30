@@ -4,6 +4,7 @@ import openai
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 
+from app.services.llm.attempts import HTTP_EVENT_HOOKS
 from app.services.llm.base import (
     DEFAULT_MAX_RETRIES,
     LLMAdapter,
@@ -49,7 +50,12 @@ class OpenAIAdapter(LLMAdapter):
         max_retries: int = DEFAULT_MAX_RETRIES,
     ):
         super().__init__(model, max_output_tokens, max_retries)
-        self._client = AsyncOpenAI(api_key=api_key, max_retries=max_retries)
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            max_retries=max_retries,
+            # The SDK's own client class, so its default timeouts and limits stay
+            http_client=openai.DefaultAsyncHttpxClient(event_hooks=HTTP_EVENT_HOOKS),
+        )
 
     async def generate(
         self, system_prompt: str, user_message: str, response_model: type[ModelT]
@@ -128,19 +134,21 @@ class OpenAIAdapter(LLMAdapter):
                 # Adds a last chunk, with no choices, that carries the token usage
                 stream_options={"include_usage": True},
             )
-            async for chunk in chunks:
-                if getattr(chunk, "usage", None) is not None:
-                    usage = _usage(chunk.usage)
-                    if stats is not None:
-                        stats.usage = usage
-                # Some chunks carry no choices (for example, usage-only chunks)
-                if not chunk.choices:
-                    continue
-                choice = chunk.choices[0]
-                if choice.delta.content:
-                    yield choice.delta.content
-                if choice.finish_reason is not None:
-                    finish_reason = choice.finish_reason
+            # Closes the HTTP response even when the caller stops reading early
+            async with chunks:
+                async for chunk in chunks:
+                    if getattr(chunk, "usage", None) is not None:
+                        usage = _usage(chunk.usage)
+                        if stats is not None:
+                            stats.usage = usage
+                    # Some chunks carry no choices (for example, usage-only chunks)
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    if choice.delta.content:
+                        yield choice.delta.content
+                    if choice.finish_reason is not None:
+                        finish_reason = choice.finish_reason
         except openai.RateLimitError as exc:
             raise LLMRateLimited(f"OpenAI rate limit exceeded: {exc}") from exc
         except openai.APIResponseValidationError as exc:

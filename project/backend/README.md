@@ -51,6 +51,7 @@ estimator-cag/
 │   │   └── logger.py         ← structlog setup and content rules
 │   │
 │   ├── middleware/           ← request_context.py: request ID and request log
+│   ├── observability/        ← spans.py: the app's own trace spans
 │   │
 │   ├── routers/              ← HTTP endpoints (transport layer)
 │   │   ├── __init__.py
@@ -79,7 +80,8 @@ estimator-cag/
 │   │       ├── __init__.py
 │   │       ├── base.py       ← LLMAdapter and LLMResult
 │   │       ├── factory.py    ← Builds the adapter for a provider name
-│   │       ├── logged_adapter.py ← Logs one event per LLM call
+│   │       ├── logged_adapter.py ← One log event and span per LLM call
+│   │       ├── attempts.py   ← Counts the SDKs' retries
 │   │       ├── cost.py       ← Cost of a call from its tokens and prices
 │   │       ├── anthropic_adapter.py
 │   │       ├── openai_adapter.py
@@ -148,7 +150,7 @@ The dry run listens on `http://127.0.0.1:8002`, so it doesn't collide with a nor
 
 [Docker Compose](../README.md#run-with-docker-compose-dry-run) also runs the backend as a dry run, on port 8002 inside its network.
 
-The command sets `APP_ENV=development`, `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` for that run only. Your other settings still apply, including the transcription length limits.
+The command sets `APP_ENV=development`, `MAIN_LLM_PROVIDER=mock`, `MAIN_LLM_MODEL=mock-1`, an empty `FALLBACK_LLM_PROVIDER` and `TRACING_ENABLED=false` (unless you [turn tracing on](#tracing)) for that run only. Your other settings still apply, including the transcription length limits.
 
 Replies are random, follow the real formats and are marked `[MOCK]`. The refinement chat asks questions in the first round and writes the project context after your answer, or at once if the first round is the final one. `provider` is `mock`.
 
@@ -223,7 +225,7 @@ Logs go to stdout through [structlog](https://www.structlog.org/), Uvicorn's inc
 
 **Content rule:** prompts, transcriptions, replies and LLM error messages (which can quote them) are logged only with `APP_ENV=development` and `LOG_LEVEL=DEBUG`. In production they are never logged, even at `DEBUG`. Otherwise, tracebacks show exception types and code locations, without messages. Local variables are never logged. The `anthropic`, `openai` and HTTP library loggers stay at `WARNING` or higher, because their debug logs can include the whole request.
 
-This rule covers logs only. [Arize tracing](#environment-variables), when configured, does not hide prompts or replies. Set `TRACING_ENABLED=false` for confidential data until that is decided.
+This rule covers logs only. [Traces](#tracing) always hold the full content.
 
 **Request ID:** every response has an `X-Request-ID` header, and the logs of that request carry it as `request_id`. A client can send its own, which must be a UUID in the 36-character form. Any other value, including an empty or repeated header, gets `400` with `detail[].type` set to `invalid_request_id`. A `500` from an unhandled error has no header, but its logs keep the ID.
 
@@ -245,10 +247,48 @@ There is one `llm_call_*` event per call, so a request that uses the fallback ha
 | `provider`, `model`, `fallback_used` | Who was called. `fallback_used` is `true` for calls to the fallback provider. |
 | `tokens_in`, `tokens_cache_read`, `tokens_cache_write`, `tokens_out` | Billed tokens. The three input counts don't overlap. `tokens_out` includes reasoning tokens. |
 | `cost_input_usd`, `cost_cache_read_usd`, `cost_cache_write_usd`, `cost_output_usd`, `cost_usd` | Estimated cost of each category, and the total. |
-| `latency_ms` | Duration of the call, including the SDK's retries, which aren't logged yet (AID-003). For a stream, it includes the time to deliver it. |
+| `latency_ms` | Duration of the call, including the SDK's retries and their waits. For a stream, it includes the time to deliver it. |
+| `time_to_first_token_ms` | Streams only: time until the app got the first piece of text, retries included. |
+| `retry_count` | Retries the SDK made for this call. Each retry isn't logged on its own yet (AID-003). `null` for the mock. |
 | `cache_hit` | The provider read input from its prompt cache. |
 
 Unknown values are `null`, never zero. Usage is unknown for most failed or cancelled calls, even though the provider may bill them, so totals built from these logs can be lower than the invoice. In a dry run, token counts are invented and costs are `null`.
+
+### Tracing
+
+Traces go to [Arize AX](https://arize.com/docs/ax) through OpenTelemetry when `ARIZE_SPACE_ID` and `ARIZE_API_KEY` are set. In this development phase, they hold as much detail as possible.
+
+> **Content:** in every environment, production included, traces hold system prompts, transcriptions, replies and error messages in full. `OPENINFERENCE_HIDE_*` variables don't hide them. `TRACING_ENABLED` defaults to `true`, so **setting the Arize credentials is enough to send client data to Arize**. Set `TRACING_ENABLED=false` to turn tracing off. Before using real client data, confirm that you may send it, who can see it and how long Arize keeps it. API keys are not added to spans.
+
+Use a different `ARIZE_PROJECT_NAME` for development and production, so test data doesn't mix with client data.
+
+A request is one trace:
+
+```
+POST /api/v1/estimate            FastAPI
+├── fastapi.dependencies         FastAPI
+├── fastapi.endpoint             FastAPI
+│   └── estimate                 the app
+│       └── llm_call             the app, one per provider call
+│           └── messages.parse   OpenInference (ChatCompletion for OpenAI)
+└── fastapi.serialization        FastAPI
+```
+
+The chat has a `chat_round` span in place of `estimate`, directly under the HTTP span. Each round is its own trace, and all the spans of a conversation under `chat_round` share its `session.id`. `/health` requests are not traced, so the container healthcheck doesn't bury the other traces. The mock calls no provider SDK, so it has no OpenInference span.
+
+| Span | Kind | Attributes |
+|------|------|------------|
+| `estimate`, `chat_round` | `CHAIN` | `request_id`, `operation`, `prompt_version`, `environment`, `latency_ms`, `outcome`, `fallback_used`, input and output. `chat_round` adds `round` and `status`. |
+| `llm_call` | `CHAIN` | The same request fields, plus the fields of the [`llm_call_*` logs](#logging), with tokens and costs under `app.*` (such as `app.tokens_in` and `app.cost_usd`), and input and output. |
+| OpenInference span | `LLM` | Model, content and `llm.token_count.*`. Its prompt count includes cached tokens, unlike `tokens_in`. |
+
+Only the OpenInference span uses the `llm.*` token fields, so Arize doesn't count tokens twice. As a result, the cost the app calculates is on `llm_call` and may not appear in Arize's own cost views, which can show Arize's estimate instead. The HTTP span has `request_id`, to find the trace of a log line. Unknown values are left out of spans.
+
+`outcome` is `completed`, `failed` or `cancelled`. Failed spans have an error status and the exception. When the app rejects a chat reply, `chat_round` is `failed` and its `llm_call` is usually `cancelled`.
+
+Spans are sent in the background, so a request doesn't wait for Arize. If Arize can't be reached, export errors are logged, those spans are lost, and shutdown can take several seconds longer.
+
+**Dry run with tracing:** `make dry-run DRY_RUN_TRACING=true` calls no model provider, but **sends what you type to Arize**.
 
 ### Arize AX CLI (`ax`)
 

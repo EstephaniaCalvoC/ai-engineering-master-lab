@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import aclosing
 from types import SimpleNamespace
 
 import httpx
@@ -44,12 +45,25 @@ def chunk(content=None, finish_reason=None):
 USAGE_ONLY_CHUNK = SimpleNamespace(choices=[])
 
 
-async def _chunks(items):
-    """Yields each item. An exception in the list is raised at that point, like a dropped stream."""
-    for item in items:
-        if isinstance(item, BaseException):
-            raise item
-        yield item
+class FakeStream:
+    """Like the SDK's AsyncStream: iterable, and closed when its context exits. Yields each
+    item. An exception in the list is raised at that point, like a dropped stream."""
+
+    def __init__(self, items):
+        self.items = items
+        self.closed = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        self.closed = True
+
+    async def __aiter__(self):
+        for item in self.items:
+            if isinstance(item, BaseException):
+                raise item
+            yield item
 
 
 def fake_create(items, captured=None):
@@ -58,7 +72,7 @@ def fake_create(items, captured=None):
     async def create(**kwargs):
         if captured is not None:
             captured.update(kwargs)
-        return _chunks(items)
+        return FakeStream(items)
 
     return create
 
@@ -361,3 +375,23 @@ def test_openai_adapter_passes_max_retries_to_sdk_client(monkeypatch):
     )
     assert custom_adapter.max_retries == 4
     assert captured["max_retries"] == 4
+
+
+def test_openai_stream_closes_the_response_when_the_caller_stops_early(monkeypatch):
+    stream = FakeStream([chunk("a"), chunk("b")])
+
+    async def create(**kwargs):
+        return stream
+
+    adapter = make_openai_adapter(monkeypatch, create=create)
+
+    async def read_one():
+        async with aclosing(
+            adapter.stream("s", [{"role": "user", "content": "u"}])
+        ) as r:
+            async for _ in r:
+                break
+
+    asyncio.run(read_one())
+
+    assert stream.closed

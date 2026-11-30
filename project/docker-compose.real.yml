@@ -1,0 +1,45 @@
+# Local testing with real providers. Calls are billed. Run from this folder (project/):
+#   docker compose -f docker-compose.real.yml up --build -d --wait
+# A standalone file, not an override: docker-compose.yml forces the mock provider.
+#
+# For this machine only: both ports are bound to 127.0.0.1. Rate limiting (SEC-003) and
+# frontend protection (SEC-006) are still pending, so don't expose either service.
+name: estimator-real
+
+services:
+  backend:
+    build:
+      context: ./backend
+    # Settings and API keys are passed at run time, never copied into the image
+    env_file: ./backend/.env
+    # These win over the values in the file
+    environment:
+      # Off unless the shell sets it, because traces include prompts and replies
+      TRACING_ENABLED: ${TRACING_ENABLED:-false}
+      # Use the mounted file, even if the settings file points to a path on this machine
+      MODEL_PRICES_FILE: ""
+    volumes:
+      - ./backend/config:/app/config:ro
+    ports:
+      # To call the API with curl, Postman or /docs
+      - "127.0.0.1:8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+
+  frontend:
+    build:
+      context: ./frontend
+    # For BACKEND_API_KEY, which must match the backend's
+    env_file: ./frontend/.env
+    environment:
+      API_BASE_URL: http://backend:8001
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      backend:
+        condition: service_healthy

@@ -1,6 +1,8 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
+from opentelemetry import trace
 from structlog.contextvars import bind_contextvars
 
 from app.config import get_service_settings
@@ -9,6 +11,7 @@ from app.context.refinement.refinement_prompt import (
     ACTIVE_REFINEMENT_PROMPT_VERSION,
     load_refinement_prompt,
 )
+from app.observability.spans import AppSpan, iterate_in_span
 from app.schemas.chat import (
     ChatDelta,
     ChatEvent,
@@ -91,6 +94,8 @@ class ChatTurn:
         self.session = session
         self.user_text = user_text
         self._released = False
+        # True once the round succeeded and was saved
+        self.finished = False
         session.busy = True
 
     def release(self) -> None:
@@ -148,19 +153,42 @@ async def stream_refinement_chat(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
     with one ChatFinal event. Provider and parsing failures raise LLMError subclasses.
     """
     try:
-        async with aclosing(_run_round(turn)) as events:
-            async for event in events:
-                yield event
+        # Added to every later log of this request. Not unbound: an async generator can be
+        # closed from another context, and the next request clears it.
+        bind_contextvars(operation="chat", prompt_version=active_prompt.version)
+        # The session ID groups the traces of all the rounds of a conversation
+        span = AppSpan("chat_round", session_id=turn.session.id)
+        span.set_input(turn.user_text)
+        reply: list[str] = []
+        try:
+            async with aclosing(_run_round(turn)) as events:
+                async for event in iterate_in_span(span, events):
+                    if isinstance(event, ChatDelta):
+                        reply.append(event.text)
+                    else:
+                        # Marked before the last yield, which the caller may not resume
+                        span.set(fallback_used=event.fallback_used)
+                        span.completed()
+                    yield event
+        except (asyncio.CancelledError, GeneratorExit):
+            if not turn.finished:
+                span.cancelled()
+            raise
+        except Exception as exc:
+            # Includes a reply the app rejects, even though its llm_call was cancelled
+            span.failed(exc)
+            raise
+        finally:
+            span.set_output("".join(reply) or None)
+            span.end()
     finally:
         turn.release()
 
 
 async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
-    # Added to every later log of this request. Not unbound: an async generator can be
-    # closed from another context, and the next request clears it.
-    bind_contextvars(operation="chat", prompt_version=active_prompt.version)
     session = turn.session
     round_number = session.completed_rounds + 1
+    trace.get_current_span().set_attribute("round", round_number)
     final_round = round_number >= get_service_settings().MAX_CLARIFICATION_ROUNDS
     system_prompt = active_prompt.template
     if final_round:
@@ -216,6 +244,8 @@ async def _run_round(turn: ChatTurn) -> AsyncIterator[ChatEvent]:
     ]
     session.closed = status == "context"
     session_store.save(session)
+    turn.finished = True
+    trace.get_current_span().set_attribute("status", status)
     # Released before the final event, so the client can send its answer right away
     turn.release()
     logger.info(

@@ -4,6 +4,7 @@ import anthropic
 from anthropic import AsyncAnthropic
 from pydantic import ValidationError
 
+from app.services.llm.attempts import HTTP_EVENT_HOOKS
 from app.services.llm.base import (
     DEFAULT_MAX_RETRIES,
     LLMAdapter,
@@ -46,7 +47,11 @@ class AnthropicAdapter(LLMAdapter):
         super().__init__(model, max_output_tokens, max_retries)
         # Disable the SDK's built-in OpenTelemetry spans so OpenInference does not emit duplicates
         self._client = AsyncAnthropic(
-            api_key=api_key, open_telemetry=False, max_retries=max_retries
+            api_key=api_key,
+            open_telemetry=False,
+            max_retries=max_retries,
+            # The SDK's own client class, so its default timeouts and limits stay
+            http_client=anthropic.DefaultAsyncHttpxClient(event_hooks=HTTP_EVENT_HOOKS),
         )
 
     async def generate(

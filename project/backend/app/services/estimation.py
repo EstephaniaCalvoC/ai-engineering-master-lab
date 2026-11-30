@@ -1,19 +1,19 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 from dataclasses import dataclass
 
-from opentelemetry import trace
 from structlog.contextvars import bound_contextvars
 
 from app.config import get_service_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
-from app.config.tracing import get_tracer
 from app.context.estimation.estimation_system_prompt import (
     ACTIVE_PROMPT_VERSION,
     build_system_prompt,
     load_system_prompt,
 )
+from app.observability.spans import AppSpan
 from app.schemas.estimation import EstimationOutputData
 from app.services.llm import (
     LLMRateLimited,
@@ -25,7 +25,6 @@ from app.services.llm.logged_adapter import LoggedAdapter
 
 logger = get_logger(__name__)
 settings = get_service_settings()
-tracer = get_tracer(__name__)
 
 # Provider failures that trigger the fallback. Invalid replies do not, so a bad reply
 # from the main provider is reported instead of being retried on another provider.
@@ -116,16 +115,37 @@ def log_fallback(exc: Exception) -> None:
     )
 
 
-@tracer.chain
 async def generate_estimation(transcription: str) -> dict:
     # Added to every log of this call
     with bound_contextvars(operation="estimate", prompt_version=active_prompt.version):
-        return await _generate_estimation(transcription)
+        span = AppSpan("estimate")
+        span.set_input(transcription)
+        try:
+            with span.activate():
+                result = await _generate_estimation(transcription)
+        except asyncio.CancelledError:
+            span.cancelled()
+            raise
+        except Exception as exc:
+            span.failed(exc)
+            raise
+        else:
+            span.set(fallback_used=result["fallback_used"])
+            span.set_output(
+                {
+                    **result,
+                    "estimation_output_data": result[
+                        "estimation_output_data"
+                    ].model_dump(mode="json"),
+                }
+            )
+            span.completed()
+            return result
+        finally:
+            span.end()
 
 
 async def _generate_estimation(transcription: str) -> dict:
-    span = trace.get_current_span()
-    span.set_attribute("system_prompt_version", active_prompt.version)
     system_prompt = build_system_prompt(active_prompt)
 
     fallback_used = False
@@ -140,7 +160,6 @@ async def _generate_estimation(transcription: str) -> dict:
         )
         fallback_used = True
 
-    span.set_attribute("llm.fallback_used", fallback_used)
     estimate = result.data
     return {
         "estimation": render_estimation(estimate),

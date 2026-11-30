@@ -15,6 +15,7 @@ from tests.helpers.llm import (
     make_openai_adapter,
     sample_estimate,
 )
+from tests.unit.services.llm.test_openai_adapter import FakeStream
 
 MESSAGES = [{"role": "user", "content": "u"}]
 
@@ -156,7 +157,7 @@ def test_openai_stream_asks_for_usage_and_reports_it(monkeypatch):
             yield SimpleNamespace(choices=[choice], usage=None)
             yield SimpleNamespace(choices=[], usage=openai_usage())
 
-        return chunks()
+        return FakeStream([chunk async for chunk in chunks()])
 
     adapter = make_openai_adapter(monkeypatch, create=create)
     stats = StreamStats()

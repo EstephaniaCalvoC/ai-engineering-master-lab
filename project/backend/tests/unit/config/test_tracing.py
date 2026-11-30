@@ -91,7 +91,8 @@ def test_configure_tracing_registers_and_instruments_both_providers(monkeypatch)
         def __init__(self, name):
             self.name = name
 
-        def instrument(self, *, tracer_provider):
+        def instrument(self, *, tracer_provider, config):
+            assert config is tracing_module.FULL_CONTENT
             instrument_calls.append((self.name, tracer_provider))
 
     monkeypatch.setattr(tracing_module, "register", fake_register)
@@ -118,6 +119,7 @@ def test_configure_tracing_registers_and_instruments_both_providers(monkeypatch)
             "api_key": "ak-test-key",
             "project_name": "estimator-cag",
             "endpoint": "https://otlp.arize.com/v1",
+            "verbose": False,
         }
     ]
     assert instrument_calls == [

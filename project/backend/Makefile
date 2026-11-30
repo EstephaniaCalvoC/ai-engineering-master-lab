@@ -1,13 +1,15 @@
 PORT ?= 8002
+# `make dry-run DRY_RUN_TRACING=true` sends the dry run's traces, content included, to Arize
+DRY_RUN_TRACING ?= false
 
 # Settings of the dry run. Shell variables take priority over the local settings file,
 # so these apply to this run only. The empty fallback turns off any configured one,
-# and tracing is off to keep invented replies out of Arize. The mock needs APP_ENV=development.
+# and tracing is off by default to keep invented replies out of Arize. The mock needs APP_ENV=development.
 DRY_RUN_ENV = APP_ENV=development \
 	MAIN_LLM_PROVIDER=mock \
 	MAIN_LLM_MODEL=mock-1 \
 	FALLBACK_LLM_PROVIDER= \
-	TRACING_ENABLED=false
+	TRACING_ENABLED=$(DRY_RUN_TRACING)
 
 .DEFAULT_GOAL := help
 .PHONY: help dry-run

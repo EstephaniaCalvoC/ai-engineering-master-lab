@@ -1,10 +1,9 @@
 from functools import lru_cache
 
 from arize.otel import Endpoint, register
-from openinference.instrumentation import OITracer, TraceConfig
+from openinference.instrumentation import TraceConfig
 from openinference.instrumentation.anthropic import AnthropicInstrumentor
 from openinference.instrumentation.openai import OpenAIInstrumentor
-from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +14,22 @@ from app.config.logger import get_logger
 logger = get_logger(__name__)
 
 _tracer_provider: TracerProvider | None = None
+
+# Traces hold the full content. Values set here win over the OPENINFERENCE_HIDE_*
+# variables, so those can't hide part of it.
+FULL_CONTENT = TraceConfig(
+    hide_llm_invocation_parameters=False,
+    hide_llm_tools=False,
+    hide_inputs=False,
+    hide_outputs=False,
+    hide_input_messages=False,
+    hide_output_messages=False,
+    hide_input_images=False,
+    hide_input_text=False,
+    hide_output_text=False,
+    hide_prompts=False,
+    hide_choices=False,
+)
 
 
 class TracingSettings(BaseSettings):
@@ -80,9 +95,15 @@ def configure_tracing() -> TracerProvider | None:
         api_key=settings.ARIZE_API_KEY.get_secret_value(),
         project_name=settings.ARIZE_PROJECT_NAME,
         endpoint=settings.ARIZE_COLLECTOR_ENDPOINT,
+        # Its banner is plain text, which would break the JSON logs
+        verbose=False,
     )
-    AnthropicInstrumentor().instrument(tracer_provider=tracer_provider)
-    OpenAIInstrumentor().instrument(tracer_provider=tracer_provider)
+    AnthropicInstrumentor().instrument(
+        tracer_provider=tracer_provider, config=FULL_CONTENT
+    )
+    OpenAIInstrumentor().instrument(
+        tracer_provider=tracer_provider, config=FULL_CONTENT
+    )
 
     _tracer_provider = tracer_provider
     logger.info(
@@ -101,8 +122,3 @@ def shutdown_tracing() -> None:
     _tracer_provider.force_flush()
     _tracer_provider.shutdown()
     _tracer_provider = None
-
-
-def get_tracer(name: str) -> OITracer:
-    """Return an OpenInference tracer backed by the global OpenTelemetry provider."""
-    return OITracer(trace.get_tracer(name), config=TraceConfig())
