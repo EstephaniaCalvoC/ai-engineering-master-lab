@@ -1,70 +1,153 @@
+import ast
 import math
+from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from estimate import (
+    ROLES,
+    assigned_roles,
     build_estimate,
     empty_phase,
     format_hours,
     phase_sections,
-    team_rows,
+    team_settings,
     to_markdown,
 )
 
+DEV = "Backend developer"
+QA = "QA engineer"
 DATA = {
     "phases": [
         {
             "name": "Backend",
-            "tasks": [{"name": "API", "hours": 16}, {"name": "Auth", "hours": 8.5}],
+            "tasks": [
+                {"name": "API", "role": DEV, "hours": 16},
+                {"name": "Auth", "role": DEV, "hours": 8.5},
+            ],
         },
-        {"name": "Frontend", "tasks": [{"name": "Layout", "hours": 10}]},
+        {"name": "Quality", "tasks": [{"name": "Tests", "role": QA, "hours": 10}]},
     ],
-    "team": [{"role": "developer", "count": 2, "part_time": False}],
+    "team": [
+        {"role": DEV, "count": 2, "part_time": False},
+        {"role": QA, "count": 1, "part_time": True},
+    ],
     "duration": {"min_weeks": 2, "max_weeks": 4},
+    "contingency": {"percent": 10, "reason": "Unknown integrations"},
 }
-TASK = {"task": "API", "hours": 16.0}
+TASK = {"task": "API", "role": DEV, "hours": 16.0}
 PHASE = {"name": "Backend", "rows": [TASK]}
-MEMBER = {"role": "developer", "count": 1, "part_time": False}
+CONTINGENCY = {"percent": 10, "reason": "Risks"}
 
 
-def build(phases=(PHASE,), team=(MEMBER,), min_weeks=2, max_weeks=4):
-    return build_estimate(list(phases), list(team), min_weeks, max_weeks)
+def member(rate=50.0, count=1, part_time=False):
+    return {"rate": rate, "count": count, "part_time": part_time}
 
 
-def test_unedited_sections_rebuild_the_estimate_with_totals():
-    estimate, errors = build_estimate(phase_sections(DATA), team_rows(DATA), 2, 4)
+def build(
+    phases=(PHASE,),
+    settings=None,
+    min_weeks=2,
+    max_weeks=4,
+    contingency=CONTINGENCY,
+    costs=(),
+):
+    return build_estimate(
+        list(phases),
+        {DEV: member()} if settings is None else settings,
+        min_weeks,
+        max_weeks,
+        contingency,
+        list(costs),
+    )
+
+
+def test_roles_match_the_backend_list():
+    schema = Path(__file__).parents[2] / "backend/app/schemas/estimation.py"
+    if not schema.exists():
+        pytest.skip("the backend is not next to the frontend")
+    # Read, not imported: the frontend does not depend on the backend's packages
+    for node in ast.parse(schema.read_text()).body:
+        if isinstance(node, ast.Assign) and node.targets[0].id == "Role":
+            assert tuple(item.value for item in node.value.slice.elts) == ROLES
+            return
+    pytest.fail("Role was not found in the backend schema")
+
+
+def test_unedited_values_rebuild_the_estimate_with_totals():
+    estimate, errors = build_estimate(
+        phase_sections(DATA),
+        team_settings(DATA),
+        2,
+        4,
+        DATA["contingency"],
+        [],
+    )
 
     assert errors == []
     assert [(p["name"], p["hours"]) for p in estimate["phases"]] == [
         ("Backend", 24.5),
-        ("Frontend", 10.0),
+        ("Quality", 10.0),
     ]
-    assert estimate["total_hours"] == 34.5
-    assert estimate["team"] == DATA["team"]
+    assert estimate["task_hours"] == 34.5
+    assert estimate["contingency_hours"] == 3.45
+    assert estimate["total_hours"] == 37.95
+    assert [(m["role"], m["hours"], m["count"]) for m in estimate["team"]] == [
+        (DEV, 24.5, 2),
+        (QA, 10, 1),
+    ]
+
+
+def test_model_team_has_no_rates():
+    assert [m["rate"] for m in team_settings(DATA).values()] == [None, None]
+
+
+def test_new_role_is_added_as_one_full_time_person_without_rate():
+    rows = [TASK, {"task": "Screens", "role": "Product designer", "hours": 5}]
+
+    estimate, errors = build(phases=[{"name": "Backend", "rows": rows}])
+
+    assert errors == []
+    added = next(m for m in estimate["team"] if m["role"] == "Product designer")
+    assert (added["count"], added["part_time"], added["rate"]) == (1, False, None)
+    assert estimate["price"]["missing_rates"] == ["Product designer"]
+    assert estimate["price"]["total"] is None
+
+
+def test_role_without_tasks_does_not_count():
+    settings = {DEV: member(rate=10), QA: member(rate=None)}
+
+    estimate, _ = build(settings=settings)
+
+    assert [m["role"] for m in estimate["team"]] == [DEV]
+    assert estimate["price"]["total"] == Decimal("176.00")
+
+
+def test_assigned_roles_include_incomplete_rows_in_a_stable_order():
+    rows = [{"task": None, "role": QA, "hours": None}, TASK]
+
+    assert assigned_roles([{"name": "", "rows": rows}]) == [DEV, QA]
+
+
+def test_price_adds_other_costs():
+    estimate, errors = build(costs=[{"description": "Hosting", "amount": 600.0}])
+
+    assert errors == []
+    assert estimate["price"]["total"] == Decimal("1480.00")
 
 
 def test_untouched_new_phase_and_blank_rows_are_ignored():
-    blank = {"task": " ", "hours": math.nan}
+    blank = {"task": " ", "role": None, "hours": math.nan}
 
     estimate, errors = build(
         phases=[{"name": "Backend", "rows": [TASK, blank]}, empty_phase()],
-        team=[MEMBER, {"role": None, "count": None, "part_time": False}],
+        costs=[{"description": None, "amount": math.nan}],
     )
 
     assert errors == []
     assert [p["name"] for p in estimate["phases"]] == ["Backend"]
-    assert estimate["total_hours"] == 16
-    assert len(estimate["team"]) == 1
-
-
-def test_completed_new_phase_is_added():
-    new = {**empty_phase(), "name": " Quality ", "rows": [TASK]}
-
-    estimate, errors = build(phases=[PHASE, new])
-
-    assert errors == []
-    assert [p["name"] for p in estimate["phases"]] == ["Backend", "Quality"]
-    assert estimate["total_hours"] == 32
+    assert estimate["other_costs"] == []
 
 
 def test_new_phases_do_not_share_rows():
@@ -91,6 +174,8 @@ def test_incomplete_phase_is_reported(section, message):
     ("change", "message"),
     [
         ({"task": None}, "task is empty"),
+        ({"role": None}, "choose a role"),
+        ({"role": "Wizard"}, "choose a role"),
         ({"hours": None}, "hours must be more than 0"),
         ({"hours": 0}, "hours must be more than 0"),
         ({"hours": -1}, "hours must be more than 0"),
@@ -106,18 +191,41 @@ def test_invalid_task_is_reported_once(change, message):
 
 
 @pytest.mark.parametrize(
-    ("change", "message"),
+    ("settings", "message"),
     [
-        ({"role": " "}, "role is empty"),
-        ({"count": None}, "count must be"),
-        ({"count": 0}, "count must be"),
-        ({"count": 1.5}, "count must be"),
+        (member(rate=-1), "rate cannot be negative"),
+        (member(rate=math.nan), "rate cannot be negative"),
+        (member(count=None), "people must be"),
+        (member(count=0), "people must be"),
     ],
 )
-def test_invalid_team_member_is_reported(change, message):
-    _, errors = build(team=[{**MEMBER, **change}])
+def test_invalid_team_value_is_reported(settings, message):
+    _, errors = build(settings={DEV: settings})
 
     assert len(errors) == 1
+    assert message in errors[0]
+
+
+@pytest.mark.parametrize("percent", [None, -1, 101, math.nan])
+def test_invalid_contingency_is_reported(percent):
+    _, errors = build(contingency={"percent": percent, "reason": ""})
+
+    assert errors == ["Contingency: the percentage must be between 0 and 100."]
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ({"description": "", "amount": 5}, "description is empty"),
+        ({"description": "Hosting", "amount": None}, "amount must be"),
+        ({"description": "Hosting", "amount": -5}, "amount must be"),
+    ],
+)
+def test_invalid_other_cost_is_reported(row, message):
+    _, errors = build(costs=[row])
+
+    assert len(errors) == 1
+    assert errors[0].startswith("Other costs row 1:")
     assert message in errors[0]
 
 
@@ -130,32 +238,54 @@ def test_invalid_duration_is_reported(min_weeks, max_weeks):
 
 
 def test_empty_estimate_is_reported():
-    _, errors = build(phases=[empty_phase()], team=[])
+    _, errors = build(phases=[empty_phase()])
 
-    assert errors == [
-        "Add at least one phase with a task.",
-        "Add at least one team member.",
-    ]
+    assert errors == ["Add at least one phase with a task."]
 
 
-def test_markdown_holds_the_edited_values():
+def test_markdown_holds_the_edited_values_and_prices():
     estimate, _ = build(
-        phases=[{"name": "Back\nend", "rows": [{"task": "A | B", "hours": 17.5}]}],
-        team=[{"role": "QA", "count": 2, "part_time": True}],
+        phases=[
+            {
+                "name": "Back\nend",
+                "rows": [{"task": "A | B", "role": DEV, "hours": 17.5}],
+            }
+        ],
+        settings={DEV: member(rate=40, count=2, part_time=True)},
+        costs=[{"description": "Licences", "amount": 1200}],
     )
 
     assert to_markdown(estimate) == (
-        "# Proposed Estimation\n\n## Phases and Tasks\n\n"
-        "### Back end\n\n| Task | Hours |\n|---|---:|\n| A \\| B | 17.5 |\n\n"
-        "## Team\n\n| Role | Count | Part-time |\n|---|---:|---|\n| QA | 2 | Yes |\n\n"
-        "## Time\n\n- Total hours: 17.5\n- Total weeks: 2–4\n"
+        "# Proposed Estimation\n\n## Phases and Tasks\n\n### Back end\n\n"
+        "| Task | Role | Hours |\n|---|---|---:|\n"
+        "| A \\| B | Backend developer | 17.5 |\n\n"
+        "## Team\n\n| Role | Hours | Rate per hour | Cost | People | Time |\n"
+        "|---|---:|---:|---:|---:|---|\n"
+        "| Backend developer | 17.5 | USD 40.00 | USD 700.00 | 2 | Part-time |\n\n"
+        "## Contingency\n\n10% of the task hours: 1.75 hours\n\nRisks\n\n"
+        "## Other Costs\n\n| Description | Amount |\n|---|---:|\n"
+        "| Licences | USD 1,200.00 |\n\n"
+        "## Time\n\n- Task hours: 17.5\n- Total hours, with contingency: 19.25\n"
+        "- Total weeks: 2–4\n\n"
+        "## Price\n\n- Labor: USD 700.00\n- Contingency: USD 70.00\n"
+        "- Other costs: USD 1,200.00\n- **Total: USD 1,970.00**\n"
     )
 
 
-def test_markdown_single_duration():
-    estimate, _ = build(min_weeks=3, max_weeks=3)
+def test_markdown_marks_an_incomplete_price():
+    estimate, errors = build(
+        settings={DEV: member(rate=None)}, min_weeks=3, max_weeks=3
+    )
 
-    assert to_markdown(estimate).endswith("- Total weeks: 3\n")
+    text = to_markdown(estimate)
+
+    assert errors == []
+    assert "**Price incomplete:** no hourly rate for Backend developer." in text
+    assert "| Backend developer | 16 | — | — | 1 | Full-time |" in text
+    assert "- **Total: incomplete**" in text
+    assert "## Other Costs\n\nNone." in text
+    assert "- Total weeks: 3\n" in text
+    assert "USD 0.00\n- **Total" in text
 
 
 @pytest.mark.parametrize(

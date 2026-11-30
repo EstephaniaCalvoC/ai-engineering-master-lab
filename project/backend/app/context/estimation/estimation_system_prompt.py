@@ -20,7 +20,7 @@ PROMPTS_DIR = Path(__file__).parent
 _system_prompt_adapter: TypeAdapter[SystemPrompt] = TypeAdapter(SystemPrompt)
 
 # Version used for live estimates. Evals can load any other version with load_system_prompt().
-ACTIVE_PROMPT_VERSION = "1.2.0"
+ACTIVE_PROMPT_VERSION = "2.0.0"
 
 
 # Cached: each version file is read once per process, up to 16 versions. The result is frozen,

@@ -140,7 +140,7 @@ def create_estimate(
         # Checked here, so the app never gets a reply it cannot show
         if not (
             isinstance(result["estimation"], str)
-            and {"phases", "team", "duration"}
+            and {"phases", "team", "duration", "contingency"}
             <= result["estimation_output_data"].keys()
         ):
             raise ValueError("unexpected estimate shape")

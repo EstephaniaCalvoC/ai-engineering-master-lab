@@ -1,26 +1,53 @@
+from typing import get_args
+
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.estimation import DurationRange, EstimationOutputData, Phase, Task
+from app.context.estimation.estimation_system_prompt import (
+    ACTIVE_PROMPT_VERSION,
+    load_system_prompt,
+)
+from app.schemas.estimation import (
+    Contingency,
+    DurationRange,
+    EstimationOutputData,
+    Phase,
+    Role,
+    Task,
+    TeamMember,
+)
 from tests.helpers.llm import sample_estimate
 
 
-def test_total_hours_is_sum_of_tasks():
-    assert sample_estimate().total_hours == 120
-
-
-def test_total_hours_is_in_serialized_output_but_not_in_llm_schema():
+def test_totals_add_contingency_to_task_hours():
     estimate = sample_estimate()
 
-    assert estimate.model_dump()["total_hours"] == 120
-    # The model sees the schema for validation, so it is not asked to compute the total
-    assert "total_hours" not in EstimationOutputData.model_json_schema()["properties"]
+    assert estimate.task_hours == 120
+    assert estimate.contingency_hours == 12
+    assert estimate.total_hours == 132
+
+
+def test_totals_are_in_serialized_output_but_not_in_llm_schema():
+    dumped = sample_estimate().model_dump()
+    schema = EstimationOutputData.model_json_schema()["properties"]
+
+    for total in ("task_hours", "contingency_hours", "total_hours"):
+        assert total in dumped
+        # The model sees the schema, so it is not asked to compute the totals
+        assert total not in schema
+
+
+def test_llm_schema_asks_for_no_prices():
+    schema = str(EstimationOutputData.model_json_schema()).lower()
+
+    for word in ("price", "cost", "rate'", "currency"):
+        assert word not in schema
 
 
 @pytest.mark.parametrize("hours", [0, -5])
 def test_task_hours_must_be_positive(hours):
     with pytest.raises(ValidationError):
-        Task(name="Backend", hours=hours)
+        Task(name="API", role="Backend developer", hours=hours)
 
 
 def test_phase_hours_is_sum_of_its_tasks():
@@ -38,9 +65,76 @@ def test_estimate_needs_at_least_one_phase():
             phases=[],
             team=sample_estimate().team,
             duration=DurationRange(min_weeks=1, max_weeks=2),
+            contingency=Contingency(percent=10, reason="Risks"),
         )
 
 
 def test_duration_min_must_not_exceed_max():
     with pytest.raises(ValidationError, match="min_weeks must not be greater"):
         DurationRange(min_weeks=8, max_weeks=6)
+
+
+@pytest.mark.parametrize("model", [Task, TeamMember])
+def test_role_must_be_in_the_list(model):
+    data = {"name": "API", "hours": 1, "count": 1, "part_time": False}
+
+    with pytest.raises(ValidationError, match="role"):
+        model.model_validate({**data, "role": "Backend engineer"})
+
+
+@pytest.mark.parametrize("percent", [-1, 101])
+def test_contingency_percent_must_be_between_0_and_100(percent):
+    with pytest.raises(ValidationError):
+        Contingency(percent=percent, reason="Risks")
+
+
+def team_of(*roles):
+    return [{"role": role, "count": 1, "part_time": False} for role in roles]
+
+
+@pytest.mark.parametrize(
+    ("team", "message"),
+    [
+        (
+            team_of("Backend developer", "Backend developer", "Product designer"),
+            "only once",
+        ),
+        (
+            team_of("Backend developer"),
+            "missing from the team: Product designer",
+        ),
+        (
+            team_of("Backend developer", "Product designer", "QA engineer"),
+            "without tasks: QA engineer",
+        ),
+    ],
+)
+def test_team_must_match_the_task_roles(team, message):
+    data = {**sample_estimate().model_dump(), "team": team}
+
+    with pytest.raises(ValidationError, match=message):
+        EstimationOutputData.model_validate(data)
+
+
+def test_active_prompt_names_every_role():
+    template = load_system_prompt(ACTIVE_PROMPT_VERSION).template
+
+    assert ", ".join(get_args(Role)) in template
+
+
+def test_active_prompt_examples_follow_the_output_contract():
+    for example in load_system_prompt(ACTIVE_PROMPT_VERSION).examples:
+        estimate = EstimationOutputData.model_validate(example.estimation)
+
+        assert not any("contingency" in p.name.lower() for p in estimate.phases)
+        # The example must obey the capacity rule the prompt gives the model
+        for member in estimate.team:
+            hours = sum(
+                task.hours
+                for phase in estimate.phases
+                for task in phase.tasks
+                if task.role == member.role
+            )
+            weekly = member.count * (20 if member.part_time else 40)
+            needed = hours * (1 + estimate.contingency.percent / 100) / weekly
+            assert needed <= estimate.duration.max_weeks, member.role

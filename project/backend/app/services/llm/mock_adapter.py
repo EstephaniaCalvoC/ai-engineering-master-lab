@@ -10,6 +10,7 @@ import re
 from collections.abc import AsyncIterator
 
 from app.schemas.estimation import (
+    Contingency,
     DurationRange,
     EstimationOutputData,
     Phase,
@@ -48,15 +49,47 @@ ERROR_MARKERS: dict[str, type[Exception]] = {
 # Streaming only: the reply stops partway with an error
 MID_STREAM_MARKER = "[[mock:mid_stream]]"
 
+# Each phase's tasks, with the role that does each one
 PHASE_TASKS = {
-    "Discovery": ("Requirements workshop", "Technical design", "Project plan"),
-    "Design": ("User flows", "Wireframes", "UI design", "Design system"),
-    "Backend": ("Data model", "REST API", "Authentication", "Third-party integration"),
-    "Frontend": ("App layout", "Forms and validation", "Dashboard", "API integration"),
-    "Quality": ("Unit tests", "End-to-end tests", "Bug fixing"),
-    "Deployment": ("CI/CD pipeline", "Cloud setup", "Monitoring"),
+    "Discovery": (
+        ("Requirements workshop", "Project manager"),
+        ("Technical design", "Tech lead"),
+        ("Project plan", "Project manager"),
+    ),
+    "Design": (
+        ("User flows", "Product designer"),
+        ("Wireframes", "Product designer"),
+        ("UI design", "Product designer"),
+        ("Design system", "Product designer"),
+    ),
+    "Backend": (
+        ("Data model", "Tech lead"),
+        ("REST API", "Backend developer"),
+        ("Authentication", "Backend developer"),
+        ("Third-party integration", "Backend developer"),
+    ),
+    "Frontend": (
+        ("App layout", "Frontend developer"),
+        ("Forms and validation", "Frontend developer"),
+        ("Dashboard", "Frontend developer"),
+        ("API integration", "Full-stack developer"),
+    ),
+    "Quality": (
+        ("Unit tests", "Backend developer"),
+        ("End-to-end tests", "QA engineer"),
+        ("Bug fixing", "Full-stack developer"),
+    ),
+    "Deployment": (
+        ("CI/CD pipeline", "DevOps engineer"),
+        ("Cloud setup", "DevOps engineer"),
+        ("Monitoring", "DevOps engineer"),
+    ),
 }
-ROLES = ("backend developer", "frontend developer", "UX designer", "QA engineer")
+CONTINGENCY_REASONS = (
+    "Unclear integration details",
+    "Data quality of the existing records",
+    "Limited client availability",
+)
 
 QUESTIONS = (
     "How many users do you expect, and how many at the same time?",
@@ -176,27 +209,38 @@ class MockAdapter(LLMAdapter):
             Phase(
                 name=f"[MOCK] {name}",
                 tasks=[
-                    Task(name=task, hours=self._random.randrange(4, 41, 2))
-                    for task in self._random.sample(tasks, k=self._random.randint(1, 3))
+                    Task(name=task, role=role, hours=self._random.randrange(4, 41, 2))
+                    for task, role in self._random.sample(
+                        tasks, k=self._random.randint(1, 3)
+                    )
                 ],
             )
             # Filtering PHASE_TASKS keeps the phases in project order
             for name, tasks in PHASE_TASKS.items()
             if name in chosen
         ]
+        # One entry for each role the tasks use, in the order they appear
+        roles = dict.fromkeys(task.role for phase in phases for task in phase.tasks)
         team = [
             TeamMember(
                 role=role,
                 count=self._random.randint(1, 2),
                 part_time=self._random.choice((True, False)),
             )
-            for role in self._random.sample(ROLES, k=self._random.randint(1, 3))
+            for role in roles
         ]
+        # The weeks are random too: they are not worked out from the team
         min_weeks = self._random.randint(2, 12)
         duration = DurationRange(
             min_weeks=min_weeks, max_weeks=min_weeks + self._random.randint(0, 4)
         )
-        return EstimationOutputData(phases=phases, team=team, duration=duration)
+        contingency = Contingency(
+            percent=self._random.randrange(5, 26, 5),
+            reason=f"[MOCK] {self._random.choice(CONTINGENCY_REASONS)}",
+        )
+        return EstimationOutputData(
+            phases=phases, team=team, duration=duration, contingency=contingency
+        )
 
     def _random_questions(self) -> str:
         questions = self._random.sample(QUESTIONS, k=self._random.randint(2, 5))

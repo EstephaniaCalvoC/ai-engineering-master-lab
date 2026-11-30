@@ -146,7 +146,12 @@ def test_rejected_key_gives_a_clear_message_without_the_key():
 
 ESTIMATE = {
     "estimation": "## Estimate",
-    "estimation_output_data": {"phases": [], "team": [], "duration": {}},
+    "estimation_output_data": {
+        "phases": [],
+        "team": [],
+        "duration": {},
+        "contingency": {},
+    },
 }
 
 
@@ -197,6 +202,11 @@ def test_create_estimate_error_status_is_readable(status_code, body, message):
         "{}",
         '{"estimation": "x", "estimation_output_data": null}',
         '{"estimation": "x", "estimation_output_data": {"phases": []}}',
+        # A backend with the old format, without contingency
+        (
+            '{"estimation": "x", "estimation_output_data": '
+            '{"phases": [], "team": [], "duration": {}}}'
+        ),
     ],
 )
 def test_create_estimate_invalid_reply_raises(body):

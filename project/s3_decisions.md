@@ -78,3 +78,11 @@ This file lists each place where the build differs from the exercise text, with 
 - **Server-side chat sessions** (S3-018, D11). The exercise keeps the history in `st.session_state`. The frontend still does, to show it, but the copy the model receives is kept by the backend. It is held in memory, so a backend restart ends open conversations.
 - **Round cap and length limit** for the refinement loop (S3-018). The limit covers the transcript and all the user's answers.
 - **Editable estimate and Markdown export** (S3-011 to S3-013). These are not required by the exercise and are the first candidates to cut if the Monday deadline is tight.
+
+### 10. Pricing the estimate
+
+- **Exercise:** not covered.
+- **We do:** each task has a role, the model proposes the team and a contingency percentage, and the user sets hourly rates and other costs in US dollars. The frontend calculates the price. See [s3_pricing_plan.md](s3_pricing_plan.md).
+- **Why:** an estimate used to quote a project needs a price, and prices are the company's decision, not the model's.
+- **Effect:** the estimate's response format changed (prompt 2.0.0), so the backend and frontend must be released together.
+

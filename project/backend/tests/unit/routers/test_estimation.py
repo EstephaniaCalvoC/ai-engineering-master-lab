@@ -39,10 +39,10 @@ def test_estimate_endpoint_returns_estimation_and_structured_estimate(
     assert body["provider"] == "anthropic"
     assert body["system_prompt_version"] == "test-version"
     assert body["fallback_used"] is False
-    assert body["estimation_output_data"]["total_hours"] == 120
+    assert body["estimation_output_data"]["total_hours"] == 132
     assert body["estimation_output_data"]["phases"][0] == {
         "name": "Design",
-        "tasks": [{"name": "UI/UX design", "hours": 40.0}],
+        "tasks": [{"name": "UI/UX design", "role": "Product designer", "hours": 40.0}],
         "hours": 40.0,
     }
     assert body["estimation_output_data"]["duration"] == {

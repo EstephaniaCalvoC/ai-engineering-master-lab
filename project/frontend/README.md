@@ -9,13 +9,18 @@ A Streamlit chat for the software estimator, with an editable estimate. It talks
 - Streams the replies of `POST /api/v1/estimate/chat`: clarifying questions, or the refined project context.
 - When the project context is ready, shows **Generate estimate**. It sends the context to `POST /api/v1/estimate`.
 - Shows the result only as an editable **Proposed Estimation**:
-  - **Phases and Tasks:** a heading, name field and task table for each phase. **Add phase** adds a phase with one empty row, and the trash icon next to a phase heading deletes that phase and its tasks after you confirm. A new phase with no name and no tasks is left out.
-  - **Team:** a table of roles.
-  - **Time:** the minimum and maximum weeks, with the total hours and total weeks, recalculated after each edit.
+  - **Phases and Tasks:** a heading, name field and table of tasks (task, role, hours) for each phase. Roles come from a fixed list. **Add phase** adds a phase with one empty row, and the trash icon next to a phase heading deletes that phase and its tasks after you confirm. A new phase with no name and no tasks is left out.
+  - **Team:** one line for each role assigned to a task, with its hours, hourly rate in USD, number of people, and full-time or part-time. People and time start as the model proposed them. A role you add starts as one full-time person with no rate. A role's settings return if you use it again. People and time don't change the price.
+  - **Contingency:** the buffer as a percentage of the task hours, with the model's reason.
+  - **Other Costs:** an empty table for costs such as licences or infrastructure. Enter each cost's total for the project.
+  - **Time:** the suggested minimum and maximum weeks, the task and total hours, and the fewest weeks the busiest role needs: its hours plus contingency, divided by its people times 40 hours a week full-time or 20 part-time. It ignores task dependencies, meetings and holidays. If your maximum is lower, the app warns you and changes nothing.
+  - **Price:** labor (hours × rate), contingency (that percentage of labor), other costs and total. While a role has no rate, labor, contingency and total show as incomplete. A missing rate is never counted as 0.
+
+  You set every price. The model suggests none, and your rates and costs are never sent to the backend.
 
   There is no project summary, because the estimate doesn't include one.
-- **Download .md** saves the edited estimate. It is disabled while a field is invalid, and the problems are listed with their table row.
-- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, so download the file first.
+- **Download .md** saves the edited estimate. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
+- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first.
 
 The downloaded file holds your edited version, in the same sections. The backend's `estimation` text is not shown. Nothing is saved on the backend. The context is sent in the `transcription` field until the backend renames it (S3-027-B), so the transcription length limits apply to it too.
 
@@ -53,7 +58,7 @@ API_BASE_URL=http://localhost:8002 uv run streamlit run streamlit_app.py --serve
 
 ### Container
 
-The `Dockerfile` copies only `streamlit_app.py`, `api_client.py` and `estimate.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
+The `Dockerfile` copies only `streamlit_app.py`, `api_client.py`, `estimate.py` and `pricing.py`. Add any new module or folder to its `COPY` line, or the app will fail when it imports it. Compose sets `API_BASE_URL=http://backend:8002` and passes `BACKEND_API_KEY` to both services.
 
 ## Test
 

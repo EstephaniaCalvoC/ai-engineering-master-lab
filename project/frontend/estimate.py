@@ -6,6 +6,29 @@ import.
 
 import math
 
+from pricing import (
+    format_usd,
+    min_weeks_by_capacity,
+    price_estimate,
+    to_decimal,
+    to_money,
+)
+
+# A copy of Role in backend/app/schemas/estimation.py. A test fails if they differ.
+ROLES = (
+    "Tech lead",
+    "Full-stack developer",
+    "Backend developer",
+    "Frontend developer",
+    "Mobile developer",
+    "Data engineer",
+    "AI engineer",
+    "DevOps engineer",
+    "Product designer",
+    "QA engineer",
+    "Project manager",
+)
+
 
 def phase_sections(data: dict) -> list[dict]:
     """One section per phase, with its task rows, from estimation_output_data."""
@@ -13,7 +36,11 @@ def phase_sections(data: dict) -> list[dict]:
         {
             "name": phase["name"],
             "rows": [
-                {"task": task["name"], "hours": float(task["hours"])}
+                {
+                    "task": task["name"],
+                    "role": task["role"],
+                    "hours": float(task["hours"]),
+                }
                 for task in phase["tasks"]
             ],
         }
@@ -23,46 +50,80 @@ def phase_sections(data: dict) -> list[dict]:
 
 def empty_phase() -> dict:
     """A new section: no name yet, and one empty task row."""
-    return {"name": "", "rows": [{"task": None, "hours": None}]}
+    return {"name": "", "rows": [{"task": None, "role": None, "hours": None}]}
 
 
-def team_rows(data: dict) -> list[dict]:
-    return [
-        {
-            "role": member["role"],
+def default_member() -> dict:
+    """A role the model's team did not have: one full-time person, with no rate."""
+    return {"rate": None, "count": 1, "part_time": False}
+
+
+def team_settings(data: dict) -> dict[str, dict]:
+    """The model's team by role, with the rates still to be set by the user."""
+    return {
+        member["role"]: {
+            "rate": None,
             "count": member["count"],
             "part_time": member["part_time"],
         }
         for member in data["team"]
-    ]
+    }
+
+
+def assigned_roles(sections: list[dict]) -> list[str]:
+    """The roles of the task rows, complete or not, in the order of ROLES."""
+    used = {row.get("role") for section in sections for row in section["rows"]}
+    return [role for role in ROLES if role in used]
 
 
 def build_estimate(
     sections: list[dict],
-    team: list[dict],
+    settings: dict[str, dict],
     min_weeks: int | None,
     max_weeks: int | None,
+    contingency: dict,
+    cost_rows: list[dict],
 ) -> tuple[dict, list[str]]:
     """Turn the edited values back into an estimate, with the problems found in them.
 
-    `sections` holds each phase's name and task rows. Empty rows are ignored, and so is a
-    phase with no name and no tasks. Invalid rows are left out of the estimate and its
-    totals, so use the estimate only when the error list is empty.
+    `sections` holds each phase's name and task rows, `settings` the rate, people and
+    part-time of each role, and `contingency` its percent and reason. Empty rows are
+    ignored, and so is a phase with no name and no tasks. A missing rate is not an
+    error: the price is then incomplete. Invalid rows are left out of the estimate and
+    its totals, so use the estimate only when the error list is empty.
     """
     errors: list[str] = []
     phases = _build_phases(sections, errors)
-    members = _build_team(team, errors)
+    team = _build_team(phases, assigned_roles(sections), settings, errors)
+    other_costs = _build_costs(cost_rows, errors)
+
+    percent = contingency.get("percent")
+    if _is_empty(percent) or not 0 <= percent <= 100:
+        errors.append("Contingency: the percentage must be between 0 and 100.")
+        percent = 0.0
 
     if not _is_count(min_weeks) or not _is_count(max_weeks):
         errors.append("Duration: both week values must be whole numbers, 1 or more.")
     elif min_weeks > max_weeks:
         errors.append("Duration: minimum weeks cannot be more than maximum weeks.")
 
+    task_hours = sum(phase["hours"] for phase in phases)
+    # Rounded as the backend does
+    contingency_hours = round(task_hours * percent / 100, 2)
     estimate = {
         "phases": phases,
-        "team": members,
+        "team": team,
         "duration": {"min_weeks": min_weeks, "max_weeks": max_weeks},
-        "total_hours": sum(phase["hours"] for phase in phases),
+        "contingency": {
+            "percent": percent,
+            "reason": _text(contingency.get("reason")),
+        },
+        "other_costs": other_costs,
+        "task_hours": task_hours,
+        "contingency_hours": contingency_hours,
+        "total_hours": round(task_hours + contingency_hours, 2),
+        "price": price_estimate(team, percent, other_costs),
+        "capacity": min_weeks_by_capacity(team, percent),
     }
     return estimate, errors
 
@@ -103,67 +164,169 @@ def _build_tasks(
     has_rows = False
     for number, row in enumerate(rows, 1):
         task, hours = _text(row.get("task")), row.get("hours")
-        if not task and _is_empty(hours):
+        role = row.get("role")
+        if not task and not role and _is_empty(hours):
             continue
         has_rows = True
         problems = []
         if not task:
             problems.append("the task is empty")
+        if role not in ROLES:
+            problems.append("choose a role")
         if _is_empty(hours) or not math.isfinite(hours) or hours <= 0:
             problems.append("hours must be more than 0")
         if problems:
             errors.append(f"{label}, task row {number}: {', '.join(problems)}.")
         else:
-            tasks.append({"name": task, "hours": float(hours)})
+            tasks.append({"name": task, "role": role, "hours": float(hours)})
     return tasks, has_rows
 
 
-def _build_team(rows: list[dict], errors: list[str]) -> list[dict]:
-    members = []
-    filled = False
-    for number, row in enumerate(rows, 1):
-        role, count = _text(row.get("role")), row.get("count")
-        part_time = row.get("part_time") is True
-        if not role and _is_empty(count) and not part_time:
-            continue
-        filled = True
-        problems = []
-        if not role:
-            problems.append("the role is empty")
+def _build_team(
+    phases: list[dict],
+    roles: list[str],
+    settings: dict[str, dict],
+    errors: list[str],
+) -> list[dict]:
+    """One member for each assigned role, with the hours of its valid tasks."""
+    team = []
+    for role in roles:
+        member = settings.get(role) or default_member()
+        rate, count = member["rate"], member["count"]
+        if rate is not None and not (math.isfinite(rate) and rate >= 0):
+            errors.append(f"Team, {role}: the hourly rate cannot be negative.")
+            rate = None
         if not _is_count(count):
-            problems.append("count must be a whole number, 1 or more")
+            errors.append(f"Team, {role}: people must be a whole number, 1 or more.")
+            count = 1
+        hours = sum(
+            task["hours"]
+            for phase in phases
+            for task in phase["tasks"]
+            if task["role"] == role
+        )
+        team.append(
+            {
+                "role": role,
+                # Avoids sums such as 0.30000000000000004, which would add a week
+                "hours": round(hours, 6),
+                "rate": rate,
+                "count": int(count),
+                "part_time": member["part_time"],
+            }
+        )
+    return team
+
+
+def _build_costs(rows: list[dict], errors: list[str]) -> list[dict]:
+    costs = []
+    for number, row in enumerate(rows, 1):
+        description, amount = _text(row.get("description")), row.get("amount")
+        if not description and _is_empty(amount):
+            continue
+        problems = []
+        if not description:
+            problems.append("the description is empty")
+        if _is_empty(amount) or not math.isfinite(amount) or amount < 0:
+            problems.append("the amount must be 0 or more")
         if problems:
-            errors.append(f"Team row {number}: {', '.join(problems)}.")
+            errors.append(f"Other costs row {number}: {', '.join(problems)}.")
         else:
-            members.append({"role": role, "count": int(count), "part_time": part_time})
-    if not filled:
-        errors.append("Add at least one team member.")
-    return members
+            costs.append({"description": description, "amount": float(amount)})
+    return costs
 
 
 def to_markdown(estimate: dict) -> str:
     """Render a valid estimate as the Markdown document the user downloads."""
+    price = estimate["price"]
     lines = ["# Proposed Estimation", "", "## Phases and Tasks"]
     for phase in estimate["phases"]:
-        lines += ["", f"### {phase['name']}", "", "| Task | Hours |", "|---|---:|"]
         lines += [
-            f"| {_cell(task['name'])} | {format_hours(task['hours'])} |"
+            "",
+            f"### {phase['name']}",
+            "",
+            "| Task | Role | Hours |",
+            "|---|---|---:|",
+        ]
+        lines += [
+            f"| {_cell(task['name'])} | {task['role']} "
+            f"| {format_hours(task['hours'])} |"
             for task in phase["tasks"]
         ]
-    lines += ["", "## Team", "", "| Role | Count | Part-time |", "|---|---:|---|"]
+
     lines += [
-        f"| {_cell(member['role'])} | {member['count']} "
-        f"| {'Yes' if member['part_time'] else 'No'} |"
-        for member in estimate["team"]
+        "",
+        "## Team",
+        "",
+        "| Role | Hours | Rate per hour | Cost | People | Time |",
+        "|---|---:|---:|---:|---:|---|",
     ]
+    for member in estimate["team"]:
+        rate = (
+            "—"
+            if member["rate"] is None
+            else format_usd(to_money(to_decimal(member["rate"])))
+        )
+        lines.append(
+            f"| {member['role']} | {format_hours(member['hours'])} | {rate} "
+            f"| {_amount(price['role_costs'][member['role']])} | {member['count']} "
+            f"| {'Part-time' if member['part_time'] else 'Full-time'} |"
+        )
+
+    contingency = estimate["contingency"]
+    lines += [
+        "",
+        "## Contingency",
+        "",
+        (
+            f"{contingency['percent']:g}% of the task hours: "
+            f"{format_hours(estimate['contingency_hours'])} hours"
+        ),
+    ]
+    if contingency["reason"]:
+        lines += ["", contingency["reason"]]
+
+    lines += ["", "## Other Costs", ""]
+    if estimate["other_costs"]:
+        lines += ["| Description | Amount |", "|---|---:|"]
+        lines += [
+            f"| {_cell(cost['description'])} "
+            f"| {format_usd(to_money(to_decimal(cost['amount'])))} |"
+            for cost in estimate["other_costs"]
+        ]
+    else:
+        lines.append("None.")
+
     lines += [
         "",
         "## Time",
         "",
-        f"- Total hours: {format_hours(estimate['total_hours'])}",
+        f"- Task hours: {format_hours(estimate['task_hours'])}",
+        f"- Total hours, with contingency: {format_hours(estimate['total_hours'])}",
         f"- Total weeks: {format_weeks(estimate['duration'])}",
+        "",
+        "## Price",
+        "",
+    ]
+    if price["missing_rates"]:
+        lines += [
+            (
+                "**Price incomplete:** no hourly rate for "
+                f"{', '.join(price['missing_rates'])}."
+            ),
+            "",
+        ]
+    lines += [
+        f"- Labor: {_amount(price['labor'], 'incomplete')}",
+        f"- Contingency: {_amount(price['contingency'], 'incomplete')}",
+        f"- Other costs: {format_usd(price['other'])}",
+        f"- **Total: {_amount(price['total'], 'incomplete')}**",
     ]
     return "\n".join(lines) + "\n"
+
+
+def _amount(value, missing: str = "—") -> str:
+    return missing if value is None else format_usd(value)
 
 
 def format_weeks(duration: dict) -> str:

@@ -1,6 +1,6 @@
 # Software estimator
 
-A chat that refines a meeting transcript into a project context, then creates an estimate you can edit and download as Markdown. It has two parts:
+A chat that refines a meeting transcript into a project context, then creates an estimate you can edit, price in US dollars and download as Markdown. It has two parts:
 
 | Folder | Part | Details |
 |---|---|---|
@@ -37,7 +37,7 @@ make real-up     # build and start in the background, and wait until the backend
 make real-down   # stop and remove the containers (images are kept)
 ```
 
-The app is at http://localhost:8501 and the backend at http://127.0.0.1:8001. Both are reachable from this machine only; keep it that way. Tracing is off unless you run `make real-up TRACING_ENABLED=true`, and traces include prompts and replies.
+The app is at http://localhost:8501 and the backend at http://127.0.0.1:8001. Both are reachable from this machine only; keep it that way. Tracing is on by default: with `ARIZE_SPACE_ID` and `ARIZE_API_KEY` set in `backend/.env`, full prompts, transcriptions and replies are sent to Arize. To turn it off, run `make real-up TRACING_ENABLED=false` (setting it in `backend/.env` has no effect here).
 
 ## Network access
 

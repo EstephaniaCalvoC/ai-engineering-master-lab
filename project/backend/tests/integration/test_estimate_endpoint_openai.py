@@ -37,4 +37,5 @@ def test_estimate_returns_structured_estimate_from_openai(
     estimate = body.estimation_output_data
     assert estimate.phases
     assert estimate.team
+    assert estimate.contingency.reason
     assert estimate.total_hours > 0

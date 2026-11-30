@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from pydantic import BaseModel
 
 from app.schemas.estimation import (
+    Contingency,
     DurationRange,
     EstimationOutputData,
     Phase,
@@ -25,23 +26,27 @@ MAX_OUTPUT_TOKENS = 16_000
 
 
 def sample_estimate() -> EstimationOutputData:
-    """A valid estimate: 40 + 60 + 20 = 120 hours."""
+    """A valid estimate: 40 + 60 + 20 = 120 task hours, plus 10% contingency."""
     return EstimationOutputData(
         phases=[
-            Phase(name="Design", tasks=[Task(name="UI/UX design", hours=40)]),
+            Phase(
+                name="Design",
+                tasks=[Task(name="UI/UX design", role="Product designer", hours=40)],
+            ),
             Phase(
                 name="Development",
                 tasks=[
-                    Task(name="Backend API", hours=60),
-                    Task(name="Authentication", hours=20),
+                    Task(name="Backend API", role="Backend developer", hours=60),
+                    Task(name="Authentication", role="Backend developer", hours=20),
                 ],
             ),
         ],
         team=[
-            TeamMember(role="full-stack developer", count=2, part_time=False),
-            TeamMember(role="UX designer", count=1, part_time=True),
+            TeamMember(role="Backend developer", count=2, part_time=False),
+            TeamMember(role="Product designer", count=1, part_time=True),
         ],
         duration=DurationRange(min_weeks=6, max_weeks=8),
+        contingency=Contingency(percent=10, reason="Unknown integrations"),
     )
 
 

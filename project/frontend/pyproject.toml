@@ -5,6 +5,7 @@ description = "Streamlit chat for the software estimator"
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.29.0",
+    "pandas>=2",
     "python-dotenv>=1.2.4",
     "streamlit>=1.67.0",
 ]

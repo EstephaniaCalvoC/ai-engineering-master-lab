@@ -15,8 +15,8 @@ services:
     env_file: ./backend/.env
     # These win over the values in the file
     environment:
-      # Off unless the shell sets it, because traces include prompts and replies
-      TRACING_ENABLED: ${TRACING_ENABLED:-false}
+      # On unless the shell sets it to false. Traces include prompts and replies.
+      TRACING_ENABLED: ${TRACING_ENABLED:-true}
       # Use the mounted file, even if the settings file points to a path on this machine
       MODEL_PRICES_FILE: ""
     volumes:

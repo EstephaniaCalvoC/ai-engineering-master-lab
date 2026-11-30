@@ -7,6 +7,7 @@ import pytest
 from app.config import get_service_settings
 from app.context.estimation.estimation_system_prompt import ACTIVE_PROMPT_VERSION
 from app.schemas.estimation import (
+    Contingency,
     DurationRange,
     EstimationOutputData,
     Phase,
@@ -34,16 +35,21 @@ def test_render_estimation_produces_text_estimate(estimation_service):
         "### Task breakdown:\n"
         "**Design** (40 hours)\n"
         "\n"
-        "1. UI/UX design: 40 hours\n"
+        "1. UI/UX design (Product designer): 40 hours\n"
         "\n"
         "**Development** (80 hours)\n"
         "\n"
-        "2. Backend API: 60 hours\n"
-        "3. Authentication: 20 hours\n"
+        "2. Backend API (Backend developer): 60 hours\n"
+        "3. Authentication (Backend developer): 20 hours\n"
         "\n"
-        "**Total estimate: 120 hours**\n"
+        "**Task hours: 120 hours**\n"
         "\n"
-        "**Recommended team: 2 full-stack developer + 1 UX designer (part-time)**\n"
+        "**Contingency (10%): 12 hours**\n"
+        "Unknown integrations\n"
+        "\n"
+        "**Total estimate: 132 hours**\n"
+        "\n"
+        "**Recommended team: 2 × Backend developer + 1 × Product designer (part-time)**\n"
         "\n"
         "**Estimated duration: 6–8 weeks**\n"
     )
@@ -51,14 +57,20 @@ def test_render_estimation_produces_text_estimate(estimation_service):
 
 def test_render_estimation_handles_fractions_and_single_week(estimation_service):
     estimate = EstimationOutputData(
-        phases=[Phase(name="Research", tasks=[Task(name="Spike", hours=17.5)])],
-        team=[TeamMember(role="developer", count=1, part_time=False)],
+        phases=[
+            Phase(
+                name="Research",
+                tasks=[Task(name="Spike", role="Tech lead", hours=17.5)],
+            )
+        ],
+        team=[TeamMember(role="Tech lead", count=1, part_time=False)],
         duration=DurationRange(min_weeks=2, max_weeks=2),
+        contingency=Contingency(percent=0, reason="No known risks"),
     )
 
     text = estimation_service.render_estimation(estimate)
 
-    assert "1. Spike: 17.5 hours" in text
+    assert "1. Spike (Tech lead): 17.5 hours" in text
     assert "**Total estimate: 17.5 hours**" in text
     assert "**Estimated duration: 2 weeks**" in text
 

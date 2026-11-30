@@ -83,11 +83,13 @@ def render_estimation(estimate: EstimationOutputData) -> str:
         lines = [f"**{phase.name}** ({format_hours(phase.hours)} hours)", ""]
         for task in phase.tasks:
             n += 1
-            lines.append(f"{n}. {task.name}: {format_hours(task.hours)} hours")
+            lines.append(
+                f"{n}. {task.name} ({task.role}): {format_hours(task.hours)} hours"
+            )
         phase_blocks.append("\n".join(lines))
     tasks = "\n\n".join(phase_blocks)
     team = " + ".join(
-        f"{member.count} {member.role}" + (" (part-time)" if member.part_time else "")
+        f"{member.count} × {member.role}" + (" (part-time)" if member.part_time else "")
         for member in estimate.team
     )
     duration = estimate.duration
@@ -101,6 +103,10 @@ def render_estimation(estimate: EstimationOutputData) -> str:
         "## Estimate\n"
         "### Task breakdown:\n"
         f"{tasks}\n\n"
+        f"**Task hours: {format_hours(estimate.task_hours)} hours**\n\n"
+        f"**Contingency ({estimate.contingency.percent:g}%): "
+        f"{format_hours(estimate.contingency_hours)} hours**\n"
+        f"{estimate.contingency.reason}\n\n"
         f"**Total estimate: {format_hours(estimate.total_hours)} hours**\n\n"
         f"**Recommended team: {team}**\n\n"
         f"**Estimated duration: {weeks}**\n"

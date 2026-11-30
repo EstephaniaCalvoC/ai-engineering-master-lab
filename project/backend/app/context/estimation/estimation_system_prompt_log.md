@@ -10,6 +10,18 @@ When you change the prompt or the examples:
 2. Choose the version (semver: major for a change in the output contract, minor for a new instruction or example, patch for wording), and set `ACTIVE_PROMPT_VERSION` if it should be live.
 3. Add an entry at the top of this log with the version, the date, and what changed and why.
 
+## 2.0.0 (2026-11-29)
+
+New output contract, for pricing the estimate (`project/s3_pricing_plan.md`). Based on 1.2.0, with the same project as its example. Stored in `estimation_2_0_0.json`. Set as the active version.
+
+- Every task has a `role` from a fixed list. Work for two roles is split into two tasks.
+- The `Contingency` phase is replaced by a `contingency` field (`percent`, `reason`). Task hours do not include it.
+- `team` has one entry for each role used in the tasks, with the number of people who can work in parallel.
+- The weeks are based on that team: 40 hours a week full-time, 20 part-time, plus the dependencies between tasks.
+- Still no prices: the model is told not to return prices, costs or rates.
+- Example: the tasks and hours are those of 1.2.0, without the Contingency phase (180 hours, now `percent: 15`). Roles were assigned by hand. The team keeps the 1.2.0 people, renamed to the fixed roles, so it shows only 5 of the 11 roles.
+- Versions 1.x use the old output contract and do not run against the current schema.
+
 ## 1.2.7 (2026-11-21)
 
 - Adds an eighth example: a discovery call for LácteosSur (plant monitoring and HACCP station), with a 13-phase estimate of 1800 hours over 24–30 weeks. Stored in `estimation_1_2_7.json`.

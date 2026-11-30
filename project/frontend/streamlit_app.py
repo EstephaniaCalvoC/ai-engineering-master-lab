@@ -4,19 +4,24 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
 from api_client import ChatClientError, ChatStream, create_estimate
 from estimate import (
+    ROLES,
+    assigned_roles,
     build_estimate,
+    default_member,
     empty_phase,
     format_hours,
     format_weeks,
     phase_sections,
-    team_rows,
+    team_settings,
     to_markdown,
 )
+from pricing import FULL_TIME_WEEKLY_HOURS, PART_TIME_WEEKLY_HOURS, format_usd
 
 load_dotenv(Path(__file__).with_name(".env"))
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
@@ -45,6 +50,9 @@ st.session_state.setdefault("context_ready", False)
 st.session_state.setdefault("estimate", None)
 # The editor's starting phases: the estimate's, then the ones the user adds
 st.session_state.setdefault("phases", [])
+# The rate, people and part-time of each role. Kept apart from the widgets, because
+# Streamlit forgets a widget's value when it is not drawn, as when a role has no tasks.
+st.session_state.setdefault("team_settings", {})
 st.session_state.setdefault("estimate_requested", False)
 st.session_state.setdefault("estimate_error", None)
 
@@ -75,6 +83,7 @@ def generate_estimate() -> None:
         st.session_state.phases = [
             with_id(phase) for phase in phase_sections(st.session_state.estimate)
         ]
+        st.session_state.team_settings = team_settings(st.session_state.estimate)
     st.session_state.estimate_requested = False
     st.rerun()
 
@@ -129,11 +138,90 @@ def show_phase(phase: dict) -> dict:
         # Empty cells in a new row, instead of "None"
         placeholder="",
         column_config={
-            "task": st.column_config.TextColumn("Task", width="large"),
-            "hours": st.column_config.NumberColumn("Hours", min_value=0.0),
+            "task": st.column_config.TextColumn("Task", width="medium"),
+            "role": st.column_config.SelectboxColumn(
+                "Role", options=list(ROLES), width="medium"
+            ),
+            "hours": st.column_config.NumberColumn(
+                "Hours", min_value=0.0, width="small"
+            ),
         },
     )
     return {"name": name, "rows": rows}
+
+
+def show_team(roles: list[str]) -> dict:
+    """The inputs of each role in use. Returns where to write each role's hours."""
+    if not roles:
+        st.caption("Assign a role to a task to build the team.")
+        return {}
+    widths = [2.4, 0.8, 2.9, 1.4, 1.8]
+    for column, title in zip(
+        st.columns(widths),
+        ("Role", "Hours", "Rate (USD/hour)", "People", "Time"),
+        strict=True,
+    ):
+        column.markdown(f"**{title}**")
+    hours = {}
+    for role in roles:
+        settings = st.session_state.team_settings.setdefault(role, default_member())
+        keys = {name: f"team_{name}_{role}" for name in ("rate", "count", "time")}
+        # Restores the values of a widget that Streamlit forgot
+        st.session_state.setdefault(keys["rate"], settings["rate"])
+        st.session_state.setdefault(keys["count"], settings["count"])
+        st.session_state.setdefault(
+            keys["time"], "Part-time" if settings["part_time"] else "Full-time"
+        )
+        name, hours_cell, rate, count, time = st.columns(
+            widths, vertical_alignment="center"
+        )
+        name.text(role)
+        hours[role] = hours_cell.empty()
+        # value=None lets a number stay empty. The key holds the current value.
+        settings["rate"] = rate.number_input(
+            f"{role}: hourly rate in USD",
+            min_value=0.0,
+            value=None,
+            format="%.2f",
+            placeholder="Set rate",
+            key=keys["rate"],
+            label_visibility="collapsed",
+        )
+        settings["count"] = count.number_input(
+            f"{role}: people",
+            min_value=1,
+            step=1,
+            value=None,
+            key=keys["count"],
+            label_visibility="collapsed",
+        )
+        settings["part_time"] = (
+            time.selectbox(
+                f"{role}: full-time or part-time",
+                ("Full-time", "Part-time"),
+                key=keys["time"],
+                label_visibility="collapsed",
+            )
+            == "Part-time"
+        )
+    return hours
+
+
+def show_price(price: dict) -> None:
+    if price["missing_rates"]:
+        st.warning(
+            "The price is incomplete. Set the hourly rate for: "
+            f"{', '.join(price['missing_rates'])}."
+        )
+
+    def amount(value) -> str:
+        return "Incomplete" if value is None else format_usd(value)
+
+    left, right = st.columns(2)
+    left.metric("Labor", amount(price["labor"]))
+    right.metric("Contingency", amount(price["contingency"]))
+    left.metric("Other costs", amount(price["other"]))
+    right.metric("Total", amount(price["total"]))
 
 
 def show_estimate_editor(data: dict) -> None:
@@ -155,18 +243,44 @@ def show_estimate_editor(data: dict) -> None:
         on_click=add_phase,
     )
 
+    # The totals depend on every input below, so their places are filled at the end
     st.header("Team", anchor=False)
-    team = st.data_editor(
-        team_rows(data),
-        key="team_editor",
+    team_hours = show_team(assigned_roles(phases))
+
+    st.header("Contingency", anchor=False)
+    percent = st.number_input(
+        "Percentage of the task hours",
+        min_value=0.0,
+        max_value=100.0,
+        step=1.0,
+        value=float(data["contingency"]["percent"]),
+        key="contingency_percent",
+    )
+    # As plain text: it comes from the model
+    st.text(data["contingency"]["reason"])
+    contingency_summary = st.empty()
+
+    st.header("Other Costs", anchor=False)
+    st.caption(
+        "Licences, infrastructure and so on. Enter each cost's total for the project."
+    )
+    costs = st.data_editor(
+        pd.DataFrame(
+            {
+                "description": pd.Series(dtype="str"),
+                "amount": pd.Series(dtype="float"),
+            }
+        ),
+        key="cost_editor",
         num_rows="dynamic",
         width="stretch",
-        # Empty cells in a new row, instead of "None"
+        hide_index=True,
         placeholder="",
         column_config={
-            "role": st.column_config.TextColumn("Role", width="large"),
-            "count": st.column_config.NumberColumn("Count", min_value=1, step=1),
-            "part_time": st.column_config.CheckboxColumn("Part-time", default=False),
+            "description": st.column_config.TextColumn("Description", width="large"),
+            "amount": st.column_config.NumberColumn(
+                "Amount (USD)", min_value=0.0, format="%.2f"
+            ),
         },
     )
 
@@ -186,21 +300,59 @@ def show_estimate_editor(data: dict) -> None:
         value=data["duration"]["max_weeks"],
         key="max_weeks",
     )
+    st.caption(
+        "The weeks are the model's suggestion for its team. They don't change when you "
+        "edit the team or the hours, so check them against the capacity below."
+    )
 
-    edited, errors = build_estimate(phases, team, min_weeks, max_weeks)
-    left, right = st.columns(2)
-    left.metric("Total hours", format_hours(edited["total_hours"]))
+    edited, errors = build_estimate(
+        phases,
+        st.session_state.team_settings,
+        min_weeks,
+        max_weeks,
+        {"percent": percent, "reason": data["contingency"]["reason"]},
+        costs.to_dict("records"),
+    )
+    for member in edited["team"]:
+        team_hours[member["role"]].text(format_hours(member["hours"]))
+    contingency_summary.markdown(
+        f"**{format_hours(edited['contingency_hours'])} hours** of contingency"
+    )
+
     # No range to show while the week values are invalid
     weeks_valid = min_weeks is not None and max_weeks is not None
     weeks_valid = weeks_valid and min_weeks <= max_weeks
-    right.metric(
+    task_column, total_column, weeks_column = st.columns(3)
+    task_column.metric("Task hours", format_hours(edited["task_hours"]))
+    total_column.metric("Total hours", format_hours(edited["total_hours"]))
+    weeks_column.metric(
         "Total weeks", format_weeks(edited["duration"]) if weeks_valid else "—"
     )
+    if edited["capacity"]:
+        weeks, role = edited["capacity"]
+        needed = (
+            f"The team needs at least {weeks} {'week' if weeks == 1 else 'weeks'} "
+            f"(busiest role: {role})"
+        )
+        if weeks_valid and max_weeks < weeks:
+            st.warning(f"{needed}, which is more than your maximum of {max_weeks}.")
+        else:
+            st.caption(f"{needed}.")
+        st.caption(
+            f"Counted at {FULL_TIME_WEEKLY_HOURS} hours a week full-time and "
+            f"{PART_TIME_WEEKLY_HOURS} part-time, with contingency. It ignores task "
+            "dependencies, meetings and holidays."
+        )
+
+    st.header("Price", anchor=False)
     if errors:
+        # A price without the invalid rows would look complete
         st.error(
-            "Fix these to download the estimate:\n\n"
+            "Fix these to see the price and download the estimate:\n\n"
             + "\n".join(f"- {error}" for error in errors)
         )
+    else:
+        show_price(edited["price"])
     st.download_button(
         "Download .md",
         data="" if errors else to_markdown(edited),

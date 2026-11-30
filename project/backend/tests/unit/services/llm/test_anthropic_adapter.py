@@ -95,7 +95,7 @@ def test_anthropic_returns_parsed_estimate(monkeypatch):
         data=sample_estimate(), model="claude-sonnet-5-5", provider="anthropic"
     )
     assert isinstance(result.data, EstimationOutputData)
-    assert result.data.total_hours == 120
+    assert result.data.total_hours == 132
 
 
 def test_anthropic_reads_parsed_output_from_text_block(monkeypatch):
