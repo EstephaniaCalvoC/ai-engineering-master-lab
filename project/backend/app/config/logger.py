@@ -20,10 +20,21 @@ from app.config.server import get_server_settings
 # messages, which can quote either of them
 CONTENT_KEYS = frozenset({"system_prompt", "messages", "reply", "error_detail"})
 
-# These libraries can log request bodies, URLs or headers below WARNING. The Anthropic SDK
-# logs the whole request, prompt included, at DEBUG. They are held at WARNING in every
-# environment, whatever LOG_LEVEL or the SDKs' own variables (ANTHROPIC_LOG) say.
-RESTRICTED_LOGGERS = ("anthropic", "openai", "httpx", "httpx2", "httpcore", "httpcore2")
+# LiteLLM's loggers. They come with their own plain-text handlers, which are removed so
+# each record is written once, in the app's format.
+LITELLM_LOGGERS = ("LiteLLM", "LiteLLM Router", "LiteLLM Proxy")
+
+# These libraries can log request bodies, URLs or headers below WARNING, prompts included.
+# They are held at WARNING in every environment, whatever LOG_LEVEL or the libraries' own
+# variables (OPENAI_LOG, LITELLM_LOG) say.
+RESTRICTED_LOGGERS = (
+    "openai",
+    "httpx",
+    "httpx2",
+    "httpcore",
+    "httpcore2",
+    *LITELLM_LOGGERS,
+)
 
 UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
 
@@ -143,6 +154,9 @@ def configure_logging() -> None:
 
     for name in RESTRICTED_LOGGERS:
         logging.getLogger(name).setLevel(max(level, logging.WARNING))
+
+    for name in LITELLM_LOGGERS:
+        logging.getLogger(name).handlers.clear()
 
     # Uvicorn has its own handlers; remove them so its logs use the same format
     for name in UVICORN_LOGGERS:

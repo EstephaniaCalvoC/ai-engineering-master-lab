@@ -8,6 +8,7 @@ from app.services.llm import (
     LLMInvalidResponse,
     LLMRateLimited,
     LLMUnavailable,
+    StreamStats,
     build_adapter,
 )
 from app.services.llm.mock_adapter import MockAdapter
@@ -131,3 +132,18 @@ def test_a_marker_in_an_earlier_message_is_ignored():
     ]
 
     assert stream_text(make_adapter(), messages).startswith("STATUS: context")
+
+
+def test_mock_adapter_invents_usage():
+    adapter = make_adapter()
+    stats = StreamStats()
+
+    result = generate_default(adapter)
+    asyncio.run(drain(adapter.stream("system prompt", [user("u")], stats), []))
+
+    assert result.usage.output > 0
+    assert stats.usage.output > 0
+
+
+def generate_default(adapter):
+    return asyncio.run(adapter.generate("s", "u", EstimationOutputData))

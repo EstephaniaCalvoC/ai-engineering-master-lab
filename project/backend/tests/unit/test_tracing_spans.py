@@ -1,4 +1,4 @@
-"""The traces of whole requests: real SDKs and OpenInference instrumentors, a local fake
+"""The traces of whole requests: real LiteLLM calls and its OpenInference instrumentor, a local fake
 provider, and spans kept in memory. Nothing is sent to a provider or to Arize."""
 
 import asyncio
@@ -9,8 +9,7 @@ import logging
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from openinference.instrumentation.anthropic import AnthropicInstrumentor
-from openinference.instrumentation.openai import OpenAIInstrumentor
+from openinference.instrumentation.litellm import LiteLLMInstrumentor
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -25,12 +24,8 @@ from tests.helpers.logs import events_named
 TRANSCRIPTION = "INPUT-MARKER " * 12
 PROVIDER_KEY = "sk-PROVIDER-KEY-MARKER"
 MODELS = {"anthropic": "claude-haiku-5-5", "openai": "gpt-6-luna"}
-AUTO_SPANS = {
-    ("anthropic", "estimate"): "messages.parse",
-    ("anthropic", "chat"): "messages.stream",
-    ("openai", "estimate"): "ChatCompletion",
-    ("openai", "chat"): "ChatCompletion",
-}
+# The instrumentor's span for one HTTP request, with either provider
+AUTO_SPAN = "acompletion"
 
 
 @pytest.fixture(scope="module")
@@ -40,12 +35,10 @@ def exporter():
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(memory))
     trace.set_tracer_provider(provider)
-    instrumentors = [AnthropicInstrumentor(), OpenAIInstrumentor()]
-    for instrumentor in instrumentors:
-        instrumentor.instrument(tracer_provider=provider, config=FULL_CONTENT)
+    instrumentor = LiteLLMInstrumentor()
+    instrumentor.instrument(tracer_provider=provider, config=FULL_CONTENT)
     yield memory
-    for instrumentor in instrumentors:
-        instrumentor.uninstrument()
+    instrumentor.uninstrument()
 
 
 @pytest.fixture
@@ -144,7 +137,7 @@ def test_span_tree_has_default_and_app_spans(
     assert response.status_code == 200
     spans = exporter.get_finished_spans()
     parent_name = "estimate" if kind == "estimate" else "chat_round"
-    auto = one(spans, AUTO_SPANS[main, kind])
+    auto = one(spans, AUTO_SPAN)
     call = one(spans, "llm_call")
     operation = one(spans, parent_name)
     assert parent_of(spans, auto) == call
@@ -206,7 +199,7 @@ def test_traces_hold_full_content_and_no_keys_even_with_hide_settings(
     spans = exporter.get_finished_spans()
     parent_name = "estimate" if kind == "estimate" else "chat_round"
     reply = "UI/UX design" if kind == "estimate" else "REPLY-MARKER"
-    for name in (parent_name, "llm_call", AUTO_SPANS[main, kind]):
+    for name in (parent_name, "llm_call", AUTO_SPAN):
         text = everything(one(spans, name))
         assert "INPUT-MARKER" in text
         assert reply in text
@@ -227,7 +220,7 @@ def test_chat_rounds_are_separate_traces_in_one_session(start_client, exporter):
     assert [span.attributes["round"] for span in rounds] == [1, 2]
     assert [span.attributes["status"] for span in rounds] == ["questions"] * 2
     assert len({span.context.trace_id for span in rounds}) == 2
-    in_session = [*rounds, *named(spans, "llm_call"), *named(spans, "messages.stream")]
+    in_session = [*rounds, *named(spans, "llm_call"), *named(spans, AUTO_SPAN)]
     assert len(in_session) == 6
     assert {span.attributes["session.id"] for span in in_session} == {session_id}
 
@@ -256,8 +249,9 @@ def test_retries_and_fallback_have_their_own_calls(
     assert succeeded.attributes["fallback_used"] is True
     assert parent.attributes["fallback_used"] is True
     assert parent.status.status_code == StatusCode.OK
-    assert parent_of(spans, one(spans, AUTO_SPANS["anthropic", kind])) == failed
-    assert parent_of(spans, one(spans, AUTO_SPANS["openai", kind])) == succeeded
+    # One provider span per HTTP request: three failed ones, then the fallback's
+    parents = [parent_of(spans, span) for span in named(spans, AUTO_SPAN)]
+    assert parents == [failed, failed, failed, succeeded]
     [log] = events_named(caplog, "llm_call_failed")
     assert log["retry_count"] == 2
 
@@ -270,7 +264,15 @@ def test_a_retry_that_succeeds_is_counted(start_client, exporter, provider, main
 
     post(client, kind)
 
-    assert one(exporter.get_finished_spans(), "llm_call").attributes["retry_count"] == 1
+    spans = exporter.get_finished_spans()
+    call = one(spans, "llm_call")
+    assert call.attributes["retry_count"] == 1
+    attempts = named(spans, AUTO_SPAN)
+    assert [parent_of(spans, span) for span in attempts] == [call, call]
+    assert [span.status.status_code for span in attempts] == [
+        StatusCode.ERROR,
+        StatusCode.OK,
+    ]
 
 
 @pytest.mark.parametrize("main", ["anthropic", "openai"])
@@ -329,7 +331,9 @@ def test_concurrent_chats_keep_their_own_spans(start_app, exporter, auth_headers
     rounds = named(spans, "chat_round")
     assert len(rounds) == len(responses) == 5
     assert len({span.attributes["session.id"] for span in rounds}) == 5
-    for auto in named(spans, "messages.stream"):
+    autos = named(spans, AUTO_SPAN)
+    assert len(autos) == 5
+    for auto in autos:
         call = parent_of(spans, auto)
         round_span = parent_of(spans, call)
         assert (call.name, round_span.name) == ("llm_call", "chat_round")
@@ -391,7 +395,7 @@ def test_client_disconnect_ends_the_spans_as_cancelled(
     for span in (round_span, call):
         assert span.attributes["outcome"] == "cancelled"
         assert span.status.status_code == StatusCode.UNSET
-    assert parent_of(spans, one(spans, AUTO_SPANS[main, "chat"])) == call
+    assert parent_of(spans, one(spans, AUTO_SPAN)) == call
 
 
 def test_mock_runs_have_app_spans_and_no_provider_spans(
@@ -417,8 +421,7 @@ def test_mock_runs_have_app_spans_and_no_provider_spans(
     call = one(spans, "llm_call")
     assert parent_of(spans, call).name == "chat_round"
     assert "retry_count" not in call.attributes
-    assert not named(spans, "messages.stream")
-    assert not named(spans, "ChatCompletion")
+    assert not named(spans, AUTO_SPAN)
 
 
 def test_health_checks_are_not_traced(start_app, exporter):

@@ -2,8 +2,7 @@ from functools import lru_cache
 
 from arize.otel import Endpoint, register
 from openinference.instrumentation import TraceConfig
-from openinference.instrumentation.anthropic import AnthropicInstrumentor
-from openinference.instrumentation.openai import OpenAIInstrumentor
+from openinference.instrumentation.litellm import LiteLLMInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -98,10 +97,8 @@ def configure_tracing() -> TracerProvider | None:
         # Its banner is plain text, which would break the JSON logs
         verbose=False,
     )
-    AnthropicInstrumentor().instrument(
-        tracer_provider=tracer_provider, config=FULL_CONTENT
-    )
-    OpenAIInstrumentor().instrument(
+    # Instruments litellm's functions, so don't also enable a LiteLLM tracing callback
+    LiteLLMInstrumentor().instrument(
         tracer_provider=tracer_provider, config=FULL_CONTENT
     )
 

@@ -25,13 +25,13 @@ The code is split into layers, each with one responsibility:
 |-------|--------|----------------|
 | Transport | `app/routers/` | HTTP endpoints. Receives requests and returns responses. |
 | Business logic | `app/services/` | Prompt building and response processing. |
-| LLM adapters | `app/services/llm/` | One adapter per provider behind a common `generate()` interface. Each adapter wraps its provider's SDK. |
+| LLM adapters | `app/services/llm/` | A common `generate()` and `stream()` interface. One adapter calls both providers through [LiteLLM](https://docs.litellm.ai/); the other is the mock. |
 | Data contracts | `app/schemas/` | Request and response models. |
 | Reference data | `app/context/` | Versioned system prompts (`estimation_<version>.json`), each with its own examples, loaded into the prompt for CAG. |
 
 `app/config/` holds the centralized setup. `server.py` has `ServerSettings` (`APP_ENV`, `LOG_LEVEL`, `HOST`, `PORT`) and `service.py` has `ServiceSettings` (LLM provider, model, and API key settings). Use `get_server_settings()` and `get_service_settings()` to read them. `logger.py` configures structured logging (see [Logging](#logging)), `models.py` lists the allowed models and `pricing.py` reads their prices. `app/middleware/` gives each request an ID. `app/main.py` is the entry point that creates the FastAPI app.
 
-The LLM service supports `anthropic` and `openai` as the main provider. It selects the provider from `MAIN_LLM_PROVIDER`, and settings reject any other value at startup. Each provider has an adapter in `app/services/llm/` that implements `stream(system_prompt, messages)`, which streams the reply to a conversation, and `generate(system_prompt, user_message, response_model)`, which returns an `LLMResult` whose `data` is an instance of `response_model`, so the service code does not depend on a specific SDK. The adapters ask the provider for structured output: Anthropic through `messages.parse` (sent as `output_config.format`, a JSON schema), OpenAI through `chat.completions.parse`. The reply is validated against the Pydantic model in `app/schemas/estimation.py` (`EstimationOutputData`: phases with tasks, hours and a role from a fixed list, a team with one entry per role used, duration in weeks, and a contingency percentage with its reason). The model is not asked for prices. A reply whose team does not match the task roles is invalid. The plain-text `estimation` field is rendered from that structured estimate.
+The LLM service supports `anthropic` and `openai` as the main provider. It selects the provider from `MAIN_LLM_PROVIDER`, and settings reject any other value at startup. Both providers use `LiteLLMAdapter` in `app/services/llm/`. It implements `stream(system_prompt, messages)`, which streams the reply to a conversation, and `generate(system_prompt, user_message, response_model)`, which returns an `LLMResult` whose `data` is an instance of `response_model`. LiteLLM types and errors stay inside the adapter, so the service code does not depend on it. The adapter asks for the provider's native structured output through LiteLLM's `response_format`. LiteLLM is used as a library inside the app, not as a proxy. Its version is pinned, because the process holds the provider keys and LiteLLM [has had malicious releases](https://docs.litellm.ai/blog/security-incident-oct-21-2026): before upgrading it, read its security posts and don't take a release that is less than two weeks old. `app/__init__.py` keeps its import from loading `.env` and downloading files. The reply is validated against the Pydantic model in `app/schemas/estimation.py` (`EstimationOutputData`: phases with tasks, hours and a role from a fixed list, a team with one entry per role used, duration in weeks, and a contingency percentage with its reason). The model is not asked for prices. A reply whose team does not match the task roles is invalid. The plain-text `estimation` field is rendered from that structured estimate.
 
 ### File structure
 
@@ -81,10 +81,9 @@ estimator-cag/
 │   │       ├── base.py       ← LLMAdapter and LLMResult
 │   │       ├── factory.py    ← Builds the adapter for a provider name
 │   │       ├── logged_adapter.py ← One log event and span per LLM call
-│   │       ├── attempts.py   ← Counts the SDKs' retries
+│   │       ├── attempts.py   ← Carries the retry count to the logs
 │   │       ├── cost.py       ← Cost of a call from its tokens and prices
-│   │       ├── anthropic_adapter.py
-│   │       ├── openai_adapter.py
+│   │       ├── litellm_adapter.py ← Both real providers, through LiteLLM
 │   │       └── mock_adapter.py   ← Dry run: invented replies, no provider calls
 │   │
 │   └── schemas/              ← Data contracts (request/response)
@@ -166,7 +165,7 @@ To simulate a failure, include one of these markers in the message you send:
 
 In the chat, only the newest message is checked, so you can make any round fail.
 
-A dry run doesn't test the provider SDK calls, prompt quality or real response times. The app refuses to start with `mock` when `APP_ENV=production` or when a fallback provider is set.
+A dry run doesn't test the LiteLLM or provider calls, prompt quality or real response times. The app refuses to start with `mock` when `APP_ENV=production` or when a fallback provider is set.
 
 ### Environment variables
 
@@ -188,7 +187,7 @@ A dry run doesn't test the provider SDK calls, prompt quality or real response t
 | `MAX_TRANSCRIPTION_LENGTH` | No | Maximum transcription length in characters. Limits prompt size and cost. Defaults to `20000`. In the refinement chat, it applies to the transcription and all the user's answers together. |
 | `MAX_CLARIFICATION_ROUNDS` | No | Maximum rounds of the refinement chat. In the last round the model must write the project context. Defaults to `3`. |
 | `MAX_OUTPUT_TOKENS` | No | Maximum output tokens per LLM reply. Must not be greater than `16000`, since some OpenAI models reject larger values. Defaults to `16000`. |
-| `LLM_MAX_RETRIES` | No | Number of automatic retries performed by the provider SDK on transient errors (429, 5xx, timeouts). Defaults to `2`. Set to `0` to disable retries. |
+| `LLM_MAX_RETRIES` | No | Number of automatic retries on transient errors (408, 409, 429, 5xx, timeouts, connection errors), made by the LiteLLM `Router`. It also retries an OpenAI 403, and a non-streaming reply that isn't JSON. After the last failed retry it waits again before raising the error, so a fallback starts later. With a `Retry-After` header of up to 60 s, it waits that long. Defaults to `2`. Set to `0` to disable retries. |
 | `HOST` | No | Server host. Defaults to `127.0.0.1`. |
 | `PORT` | No | Server port. Defaults to `8001`. |
 | `TRACING_ENABLED` | No | Enable or disable Arize AX tracing. Defaults to `true`. Tracing is skipped if `ARIZE_SPACE_ID` or `ARIZE_API_KEY` is unset. |
@@ -224,7 +223,7 @@ Changing it without a redeploy works only where you can edit the mounted folder 
 
 Logs go to stdout through [structlog](https://www.structlog.org/), Uvicorn's included: readable lines when `APP_ENV=development`, one JSON object per line in production. Collecting and keeping them is up to the platform that runs the app.
 
-**Content rule:** prompts, transcriptions, replies and LLM error messages (which can quote them) are logged only with `APP_ENV=development` and `LOG_LEVEL=DEBUG`. In production they are never logged, even at `DEBUG`. Otherwise, tracebacks show exception types and code locations, without messages. Local variables are never logged. The `anthropic`, `openai` and HTTP library loggers stay at `WARNING` or higher, because their debug logs can include the whole request.
+**Content rule:** prompts, transcriptions, replies and LLM error messages (which can quote them) are logged only with `APP_ENV=development` and `LOG_LEVEL=DEBUG`. In production they are never logged, even at `DEBUG`. Otherwise, tracebacks show exception types and code locations, without messages. Local variables are never logged. The LiteLLM, `openai` and HTTP library loggers stay at `WARNING` or higher, because their debug logs can include the whole request.
 
 This rule covers logs only. [Traces](#tracing) always hold the full content.
 
@@ -248,9 +247,9 @@ There is one `llm_call_*` event per call, so a request that uses the fallback ha
 | `provider`, `model`, `fallback_used` | Who was called. `fallback_used` is `true` for calls to the fallback provider. |
 | `tokens_in`, `tokens_cache_read`, `tokens_cache_write`, `tokens_out` | Billed tokens. The three input counts don't overlap. `tokens_out` includes reasoning tokens. |
 | `cost_input_usd`, `cost_cache_read_usd`, `cost_cache_write_usd`, `cost_output_usd`, `cost_usd` | Estimated cost of each category, and the total. |
-| `latency_ms` | Duration of the call, including the SDK's retries and their waits. For a stream, it includes the time to deliver it. |
+| `latency_ms` | Duration of the call, including retries and their waits. For a stream, it includes the time to deliver it. |
 | `time_to_first_token_ms` | Streams only: time until the app got the first piece of text, retries included. |
-| `retry_count` | Retries the SDK made for this call. Each retry isn't logged on its own yet (AID-003). `null` for the mock. |
+| `retry_count` | Retries made for this call. Each retry isn't logged on its own yet (AID-003). `null` for the mock, or if the count is unknown. |
 | `cache_hit` | The provider read input from its prompt cache. |
 
 Unknown values are `null`, never zero. Usage is unknown for most failed or cancelled calls, even though the provider may bill them, so totals built from these logs can be lower than the invoice. In a dry run, token counts are invented and costs are `null`.
@@ -271,17 +270,17 @@ POST /api/v1/estimate            FastAPI
 ├── fastapi.endpoint             FastAPI
 │   └── estimate                 the app
 │       └── llm_call             the app, one per provider call
-│           └── messages.parse   OpenInference (ChatCompletion for OpenAI)
+│           └── acompletion      OpenInference, one per HTTP request, retries included
 └── fastapi.serialization        FastAPI
 ```
 
-The chat has a `chat_round` span in place of `estimate`, directly under the HTTP span. Each round is its own trace, and all the spans of a conversation under `chat_round` share its `session.id`. `/health` requests are not traced, so the container healthcheck doesn't bury the other traces. The mock calls no provider SDK, so it has no OpenInference span.
+The chat has a `chat_round` span in place of `estimate`, directly under the HTTP span. Each round is its own trace, and all the spans of a conversation under `chat_round` share its `session.id`. `/health` requests are not traced, so the container healthcheck doesn't bury the other traces. The mock doesn't call LiteLLM, so it has no OpenInference span.
 
 | Span | Kind | Attributes |
 |------|------|------------|
 | `estimate`, `chat_round` | `CHAIN` | `request_id`, `operation`, `prompt_version`, `environment`, `latency_ms`, `outcome`, `fallback_used`, input and output. `chat_round` adds `round` and `status`. |
 | `llm_call` | `CHAIN` | The same request fields, plus the fields of the [`llm_call_*` logs](#logging), with tokens and costs under `app.*` (such as `app.tokens_in` and `app.cost_usd`), and input and output. |
-| OpenInference span | `LLM` | Model, content and `llm.token_count.*`. Its prompt count includes cached tokens, unlike `tokens_in`. |
+| OpenInference span | `LLM` | Model, content and `llm.token_count.*`. Its prompt count includes cached tokens, unlike `tokens_in`. For OpenAI, it doesn't report cache write tokens. |
 
 Only the OpenInference span uses the `llm.*` token fields, so Arize doesn't count tokens twice. As a result, the cost the app calculates is on `llm_call` and may not appear in Arize's own cost views, which can show Arize's estimate instead. The HTTP span has `request_id`, to find the trace of a log line. Unknown values are left out of spans.
 
@@ -363,7 +362,7 @@ curl -X POST http://127.0.0.1:8001/api/v1/estimate \
 
 Run the tests with `uv run pytest`. They live in two folders:
 
-- `tests/unit/` runs by default and never calls real LLM APIs. The service tests use a fake adapter, the adapter tests replace each provider's SDK client, and the router tests use FastAPI's `TestClient`.
+- `tests/unit/` runs by default and never calls real LLM APIs. The service tests use a fake adapter, the router tests use FastAPI's `TestClient`, and the adapter contract and tracing tests make real LiteLLM calls to a local fake provider.
 - `tests/integration/` calls real LLM APIs and costs money. Its tests are skipped unless you pass `--run-integration`, for example `uv run pytest tests/integration --run-integration`.
 
 ## Backlog

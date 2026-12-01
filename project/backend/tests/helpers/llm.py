@@ -1,5 +1,4 @@
 from collections.abc import AsyncIterator
-from types import SimpleNamespace
 
 from pydantic import BaseModel
 
@@ -15,11 +14,7 @@ from app.services.llm import (
     LLMAdapter,
     LLMResult,
     Message,
-    anthropic_adapter,
-    openai_adapter,
 )
-from app.services.llm.anthropic_adapter import AnthropicAdapter
-from app.services.llm.openai_adapter import OpenAIAdapter
 
 # Output ceiling used in tests. Matches the MAX_OUTPUT_TOKENS default in app/config/service.py.
 MAX_OUTPUT_TOKENS = 16_000
@@ -95,33 +90,3 @@ async def drain(pieces: AsyncIterator[str], received: list[str]) -> None:
     """Consume a stream into `received`, so a test can see the pieces yielded before an error."""
     async for piece in pieces:
         received.append(piece)
-
-
-def make_anthropic_adapter(monkeypatch, parse=None, max_retries: int = 2, stream=None):
-    """Build a real AnthropicAdapter whose SDK client's messages.parse() and messages.stream()
-    are replaced by `parse` and `stream`."""
-    client = SimpleNamespace(messages=SimpleNamespace(parse=parse, stream=stream))
-    monkeypatch.setattr(
-        anthropic_adapter, "AsyncAnthropic", lambda api_key, **kwargs: client
-    )
-    return AnthropicAdapter(
-        model="claude-sonnet-5-5",
-        api_key="test-key",
-        max_output_tokens=MAX_OUTPUT_TOKENS,
-        max_retries=max_retries,
-    )
-
-
-def make_openai_adapter(monkeypatch, parse=None, max_retries: int = 2, create=None):
-    """Build a real OpenAIAdapter whose SDK client's parse() and create() are replaced by
-    `parse` and `create`."""
-    client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(parse=parse, create=create))
-    )
-    monkeypatch.setattr(openai_adapter, "AsyncOpenAI", lambda api_key, **kwargs: client)
-    return OpenAIAdapter(
-        model="gpt-4o",
-        api_key="test-key",
-        max_output_tokens=MAX_OUTPUT_TOKENS,
-        max_retries=max_retries,
-    )

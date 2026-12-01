@@ -105,7 +105,7 @@ class LoggedAdapter(LLMAdapter):
 async def _counted(
     counter: RetryCounter, iterator: AsyncIterator[str]
 ) -> AsyncIterator[str]:
-    """Count the retries made while `iterator` produces each piece."""
+    """Receive the retries reported while `iterator` produces each piece."""
     while True:
         with counting(counter):
             try:
@@ -158,8 +158,7 @@ class _Call:
         self, exc: Exception, usage: TokenUsage | None, reply: str | None = None
     ) -> LLMCallRecord:
         self.span.failed(exc)
-        # The provider's HTTP status, when its SDK error has one
-        http_status = getattr(exc.__cause__, "status_code", None)
+        http_status = getattr(exc, "http_status", None)
         self.span.set(http_status=http_status)
         return self._finish(
             logger.warning,
@@ -175,7 +174,7 @@ class _Call:
 
     def _finish(self, log, event, outcome, usage, reply, **extra) -> LLMCallRecord:
         adapter = self.adapter
-        # Includes any retries made by the provider SDK. One value for log and span.
+        # Includes any retries. One value for log and span.
         latency_ms = self._elapsed_ms()
         cost = compute_cost(adapter.prices.get(adapter.provider, adapter.model), usage)
         tokens = {

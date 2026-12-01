@@ -68,7 +68,7 @@ def test_configure_tracing_skips_when_unconfigured(monkeypatch):
     assert called is False
 
 
-def test_configure_tracing_registers_and_instruments_both_providers(monkeypatch):
+def test_configure_tracing_registers_and_instruments_litellm_once(monkeypatch):
     monkeypatch.setenv("ARIZE_SPACE_ID", "U3BhY2U6MTIz")
     monkeypatch.setenv("ARIZE_API_KEY", "ak-test-key")
     get_tracing_settings.cache_clear()
@@ -88,24 +88,12 @@ def test_configure_tracing_registers_and_instruments_both_providers(monkeypatch)
         return fake_provider
 
     class FakeInstrumentor:
-        def __init__(self, name):
-            self.name = name
-
         def instrument(self, *, tracer_provider, config):
             assert config is tracing_module.FULL_CONTENT
-            instrument_calls.append((self.name, tracer_provider))
+            instrument_calls.append(tracer_provider)
 
     monkeypatch.setattr(tracing_module, "register", fake_register)
-    monkeypatch.setattr(
-        tracing_module,
-        "AnthropicInstrumentor",
-        lambda: FakeInstrumentor("anthropic"),
-    )
-    monkeypatch.setattr(
-        tracing_module,
-        "OpenAIInstrumentor",
-        lambda: FakeInstrumentor("openai"),
-    )
+    monkeypatch.setattr(tracing_module, "LiteLLMInstrumentor", FakeInstrumentor)
 
     provider = tracing_module.configure_tracing()
     # Second call should be a no-op returning the same provider
@@ -122,10 +110,7 @@ def test_configure_tracing_registers_and_instruments_both_providers(monkeypatch)
             "verbose": False,
         }
     ]
-    assert instrument_calls == [
-        ("anthropic", fake_provider),
-        ("openai", fake_provider),
-    ]
+    assert instrument_calls == [fake_provider]
 
     tracing_module.shutdown_tracing()
     assert flushed == [True]

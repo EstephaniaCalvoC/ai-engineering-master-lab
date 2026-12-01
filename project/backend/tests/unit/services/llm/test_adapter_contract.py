@@ -1,9 +1,8 @@
 """What every provider adapter must do, checked over HTTP against a local fake provider.
 
-The tests use only the public interface (build_adapter, LLMAdapter and LoggedAdapter), so
-they stay the same when the code behind it changes. Cases marked KNOWN_GAP are behaviors
-the service should have and the current adapters don't. They are strict: once an adapter
-fixes one, its mark has to be removed.
+The tests use the public interface (build_adapter, LLMAdapter and LoggedAdapter), so they
+stay the same when the code behind it changes. Only set_timeout and the shortened backoff
+depend on that code.
 """
 
 import asyncio
@@ -12,18 +11,23 @@ import logging
 import time
 from contextlib import aclosing
 
+import litellm
 import pytest
+from pydantic import BaseModel, ConfigDict
 
+from app.config import get_server_settings
+from app.config.logger import RESTRICTED_LOGGERS, configure_logging
 from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
 from app.schemas.estimation import EstimationOutputData
 from app.services.llm import (
+    LLMError,
     LLMInvalidResponse,
     LLMRateLimited,
     LLMUnavailable,
     StreamStats,
     TokenUsage,
     build_adapter,
-    openai_adapter,
+    litellm_adapter,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
 from tests.helpers.fake_provider import (
@@ -49,14 +53,12 @@ CONVERSATION = [
 EXPECTED_USAGE = TokenUsage(**USAGE)
 
 
-def known_gap(reason, raises=AssertionError):
-    """`raises` narrows the expected failure, so any other error still fails the test."""
-    return pytest.mark.xfail(reason=f"KNOWN_GAP: {reason}", raises=raises, strict=True)
-
-
 @pytest.fixture
 def provider(monkeypatch):
     fake = FakeProvider()
+    # Setup that depends on the adapter's code: the Router's backoff and jitter
+    monkeypatch.setattr(litellm.utils, "INITIAL_RETRY_DELAY", 0.001)
+    monkeypatch.setattr(litellm.utils, "JITTER", 0)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", fake.url)
     monkeypatch.setenv("OPENAI_BASE_URL", f"{fake.url}/v1")
     # Keys the adapter must not use: it gets its key as an argument
@@ -64,6 +66,18 @@ def provider(monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-ENVIRONMENT-KEY")
     yield fake
     fake.close()
+
+
+@pytest.fixture
+def restore_logging():
+    """configure_logging() changes global logging state; put it back after the test."""
+    names = (None, *RESTRICTED_LOGGERS)
+    loggers = [logging.getLogger(name) for name in names]
+    state = [(logger, logger.level, logger.handlers[:]) for logger in loggers]
+    yield
+    for logger, level, handlers in state:
+        logger.setLevel(level)
+        logger.handlers[:] = handlers
 
 
 def make(name, max_retries=0):
@@ -202,6 +216,29 @@ def test_stream_yields_plain_text_and_reports_usage(provider, name):
     assert stats.usage == EXPECTED_USAGE
 
 
+@pytest.mark.parametrize("name", PROVIDERS)
+def test_missing_cache_counts_are_zero(provider, name):
+    provider.report_cache_usage = False
+
+    usage = generate(make(name)).usage
+
+    assert (usage.cache_read, usage.cache_write) == (0, 0)
+    assert usage.output == USAGE["output"]
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+def test_generate_uses_the_response_model_given_by_the_caller(provider, name):
+    class Answer(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        answer: str
+
+    provider.estimate_reply = json.dumps({"answer": "42"})
+
+    result = asyncio.run(make(name).generate(SYSTEM_PROMPT, USER_MESSAGE, Answer))
+
+    assert result.data == Answer(answer="42")
+
+
 # Errors
 
 
@@ -270,7 +307,6 @@ def test_reply_that_does_not_fit_the_schema_is_invalid(provider, name, reply):
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
-@known_gap("the SDK's parse() fails before the usage is read")
 def test_reply_that_does_not_fit_the_schema_keeps_its_usage(provider, name):
     provider.estimate_reply = "not JSON"
 
@@ -296,22 +332,28 @@ def test_filtered_estimate_is_invalid(provider):
         generate(make("openai"))
 
 
+def test_refusal_reason_is_in_the_error(provider):
+    provider.mode = "refusal"
+
+    with pytest.raises(LLMInvalidResponse, match="No"):
+        generate(make("openai"))
+
+
+def test_estimate_with_no_choices_is_invalid(provider):
+    provider.mode = "empty"
+
+    with pytest.raises(LLMInvalidResponse):
+        generate(make("openai"))
+
+
 @pytest.mark.parametrize(
     "name, mode",
     [
-        pytest.param(
-            "anthropic",
-            "cut-off",
-            marks=known_gap("parse() fails on the cut-off JSON before usage is read"),
-        ),
+        ("anthropic", "cut-off"),
         ("openai", "cut-off"),
         ("anthropic", "refusal"),
         ("openai", "refusal"),
-        pytest.param(
-            "openai",
-            "filtered",
-            marks=known_gap("the SDK's content filter error drops the usage"),
-        ),
+        ("openai", "filtered"),
     ],
 )
 def test_unusable_but_billed_estimate_keeps_its_usage(provider, name, mode):
@@ -348,7 +390,6 @@ def test_error_event_in_a_stream_is_unavailable(provider, name, mode):
 
 @pytest.mark.parametrize("name", PROVIDERS)
 @pytest.mark.parametrize("mode", ["mid-drop", "mid-truncate"])
-@known_gap("a stream that ends early counts as complete", raises=pytest.fail.Exception)
 def test_stream_that_ends_early_is_unavailable(provider, name, mode):
     provider.mode = mode
 
@@ -356,18 +397,7 @@ def test_stream_that_ends_early_is_unavailable(provider, name, mode):
         stream(make(name))
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(
-            name,
-            marks=known_gap(
-                "the SDK's JSONDecodeError is not mapped", raises=json.JSONDecodeError
-            ),
-        )
-        for name in PROVIDERS
-    ],
-)
+@pytest.mark.parametrize("name", PROVIDERS)
 def test_estimate_reply_that_is_not_json_is_unavailable(provider, name):
     provider.mode = "not-json"
 
@@ -375,24 +405,7 @@ def test_estimate_reply_that_is_not_json_is_unavailable(provider, name):
         generate(make(name))
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(
-            "anthropic",
-            marks=known_gap(
-                "the SDK fails an assertion on a stream with no events",
-                raises=AssertionError,
-            ),
-        ),
-        pytest.param(
-            "openai",
-            marks=known_gap(
-                "an empty stream counts as complete", raises=pytest.fail.Exception
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("name", PROVIDERS)
 def test_stream_reply_with_no_events_is_invalid(provider, name):
     provider.mode = "not-json"
 
@@ -402,7 +415,6 @@ def test_stream_reply_with_no_events_is_invalid(provider, name):
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
-@known_gap("an empty stream counts as complete", raises=pytest.fail.Exception)
 def test_stream_with_no_text_is_invalid(provider, name):
     provider.mode = "empty"
 
@@ -415,20 +427,10 @@ def test_stream_with_no_text_is_invalid(provider, name):
 
 def set_timeout(monkeypatch, name, seconds):
     """Setup that depends on the adapter's code: how its call timeout is shortened."""
-    if name == "openai":
-        monkeypatch.setattr(openai_adapter, "OPENAI_TIMEOUT_SECONDS", seconds)
+    monkeypatch.setattr(litellm_adapter, "LLM_TIMEOUT_SECONDS", seconds)
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        pytest.param(
-            "anthropic",
-            marks=known_gap("the adapter sets no timeout and uses the SDK's default"),
-        ),
-        "openai",
-    ],
-)
+@pytest.mark.parametrize("name", PROVIDERS)
 @pytest.mark.parametrize("mode", ["generate", "stream"])
 def test_a_call_that_takes_too_long_is_unavailable(provider, monkeypatch, name, mode):
     set_timeout(monkeypatch, name, 0.3)
@@ -463,11 +465,33 @@ def test_transient_errors_are_retried_up_to_the_limit(provider, name, mode, kind
     assert requests_for(provider, name, mode, kind, max_retries=2) == (3, 2)
 
 
-@pytest.mark.parametrize("name", PROVIDERS)
 @pytest.mark.parametrize("mode", ["generate", "stream"])
-@pytest.mark.parametrize("kind", ["400", "401", "403", "404", "413", "422"])
+@pytest.mark.parametrize(
+    "name, kind",
+    [
+        (name, kind)
+        for name in PROVIDERS
+        for kind in ("400", "401", "403", "404", "413", "422")
+        # An OpenAI 403 is the exception, tested below
+        if (name, kind) != ("openai", "403")
+    ],
+)
 def test_other_errors_are_not_retried(provider, name, mode, kind):
     assert requests_for(provider, name, mode, kind, max_retries=2) == (1, 0)
+
+
+@pytest.mark.parametrize("mode", ["generate", "stream"])
+def test_an_openai_403_is_retried(provider, mode):
+    # Accepted difference: LiteLLM raises it as a generic APIError, which the Router
+    # retries. The provider SDKs did not.
+    assert requests_for(provider, "openai", mode, "403", max_retries=2) == (3, 2)
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+def test_an_estimate_reply_that_is_not_json_is_retried(provider, name):
+    # Accepted difference: the Router retries it, and a billed reply can be billed again.
+    # The provider SDKs did not.
+    assert requests_for(provider, name, "generate", "not-json", max_retries=2) == (3, 2)
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
@@ -526,6 +550,30 @@ def test_a_stream_is_not_retried_after_its_first_piece(provider, name):
         stream(make(name, max_retries=2))
 
     assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+@pytest.mark.parametrize("mode", ["generate", "stream"])
+def test_a_call_cancelled_during_a_retry_reports_its_retries(
+    provider, caplog, name, mode
+):
+    provider.next_modes = ["500"]
+    provider.mode = "hang"
+
+    async def cancel_during_the_retry():
+        task = asyncio.create_task(_timed(logged(name, max_retries=2), mode))
+        async with asyncio.timeout(HANG_SECONDS):
+            while len(provider.requests) < 2:
+                await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(cancel_during_the_retry())
+
+    [event] = events_named(caplog, "llm_call_cancelled")
+    assert event["retry_count"] == 1
 
 
 # Closing a stream
@@ -591,3 +639,38 @@ def test_each_attempt_has_one_log_event_and_no_key_in_the_logs(
     assert event["provider"] == name
     assert event["retry_count"] == (0 if reply == "ok" else 1)
     assert API_KEY not in caplog.text
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+@pytest.mark.parametrize(
+    "mode, reply",
+    [
+        *((m, r) for m in ("generate", "stream") for r in ("400", "500", "429")),
+        ("generate", "cut-off"),
+        ("stream", "cut-off"),
+        # Only a stream can fail midway
+        ("stream", "mid-error"),
+    ],
+)
+def test_production_output_has_no_content_or_key_even_if_errors_quote_it(
+    provider, monkeypatch, capsys, restore_logging, name, mode, reply
+):
+    # Everything the process writes, with the app's log setup and the lowest level.
+    # This covers what LiteLLM logs by itself.
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    get_server_settings.cache_clear()
+    configure_logging()
+    provider.mode = reply
+    provider.error_message = f"rejected: {SYSTEM_PROMPT}"
+
+    try:
+        call(logged(name, max_retries=1), mode)
+    except LLMError:
+        pass
+
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "llm_call_" in output
+    for secret in (SYSTEM_PROMPT, USER_MESSAGE, CHAT_REPLY, API_KEY):
+        assert secret not in output

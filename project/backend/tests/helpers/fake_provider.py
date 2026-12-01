@@ -55,6 +55,10 @@ class FakeProvider:
         self.mode = "ok"
         # Modes for the next requests, one each, before `mode` applies again
         self.next_modes: list[str] = []
+        # False leaves the cache counts out, as when nothing was cached
+        self.report_cache_usage = True
+        # The message of HTTP errors. Real APIs can quote the request in it.
+        self.error_message = "boom"
         # Extra headers sent with HTTP errors
         self.error_headers: dict[str, str] = {"retry-after-ms": "1"}
         # (path, headers with lowercase names, JSON body) of every request
@@ -94,7 +98,8 @@ class FakeProvider:
             mode = "500"
         if mode.isdigit():
             kind = ERROR_TYPES.get(int(mode), "api_error")
-            error = {"type": "error", "error": {"type": kind, "message": "boom"}}
+            detail = {"type": kind, "message": self.error_message}
+            error = {"type": "error", "error": detail}
             return _send(handler, int(mode), json.dumps(error), self.error_headers)
         if mode == "drop":
             return handler.connection.shutdown(socket.SHUT_RDWR)
@@ -154,6 +159,8 @@ class FakeProvider:
             "cache_read_input_tokens": USAGE["cache_read"],
             "cache_creation_input_tokens": USAGE["cache_write"],
         }
+        if not self.report_cache_usage:
+            del usage["cache_read_input_tokens"], usage["cache_creation_input_tokens"]
         message = {
             "id": "msg",
             "type": "message",
@@ -204,6 +211,8 @@ class FakeProvider:
                 "cache_write_tokens": USAGE["cache_write"],
             },
         }
+        if not self.report_cache_usage:
+            del usage["prompt_tokens_details"]
         base = {"id": "chat", "created": 0, "model": request["model"]}
         if not stream:
             message = {"role": "assistant", "content": self.estimate_reply}

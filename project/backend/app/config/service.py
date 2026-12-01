@@ -46,7 +46,7 @@ class ServiceSettings(BaseSettings):
     # so the limit is 16000 and the default is the same.
     MAX_OUTPUT_TOKENS: int = Field(default=16_000, gt=0, le=16_000)
 
-    # Number of automatic retries the provider SDK performs on transient errors (429, 5xx, timeouts).
+    # Number of automatic retries on transient provider errors (429, 5xx, timeouts).
     LLM_MAX_RETRIES: int = Field(default=2, ge=0)
 
     # JSON file with the price of each allowed model, read again when it changes

@@ -4,7 +4,12 @@ import logging
 import pytest
 
 from app.config import get_server_settings
-from app.config.logger import RESTRICTED_LOGGERS, configure_logging, get_logger
+from app.config.logger import (
+    LITELLM_LOGGERS,
+    RESTRICTED_LOGGERS,
+    configure_logging,
+    get_logger,
+)
 
 SECRET = "SECRET-CONTENT"
 
@@ -89,7 +94,7 @@ def test_sdk_and_http_loggers_cannot_log_below_warning(
 
     child.debug("Request options: %s", SECRET)
     child.info(SECRET)
-    # Even if something lowers the level afterwards, as ANTHROPIC_LOG would
+    # Even if something lowers the level afterwards, as OPENAI_LOG would
     logging.getLogger(name).setLevel(logging.DEBUG)
     child.debug(SECRET)
     child.warning("still visible")
@@ -99,20 +104,21 @@ def test_sdk_and_http_loggers_cannot_log_below_warning(
     assert "still visible" in out
 
 
-def test_real_anthropic_request_log_is_blocked(monkeypatch, capsys):
-    """The SDK logs the whole request, prompt included, at DEBUG."""
-    from anthropic import Anthropic
-    from anthropic._models import FinalRequestOptions
+@pytest.mark.parametrize("name", LITELLM_LOGGERS)
+def test_litellm_warnings_are_written_once_in_the_app_format(monkeypatch, capsys, name):
+    import litellm  # noqa: F401  (adds LiteLLM's own handlers to its loggers)
 
-    configure(monkeypatch, app_env="development")
-    client = Anthropic(api_key="test-key")
-    options = FinalRequestOptions.construct(
-        method="post", url="/v1/messages", json_data={"system": SECRET}
-    )
+    monkeypatch.setenv("APP_ENV", "production")
+    get_server_settings.cache_clear()
+    configure_logging()
 
-    client._build_request(options)
+    logging.getLogger(name).warning("from-litellm")
 
-    assert SECRET not in capsys.readouterr().out
+    captured = capsys.readouterr()
+    [line] = [line for line in captured.out.splitlines() if "from-litellm" in line]
+    assert json.loads(line)["event"] == "from-litellm"
+    assert "from-litellm" not in captured.err
+    assert logging.getLogger(name).handlers == []
 
 
 def fail_with_content():

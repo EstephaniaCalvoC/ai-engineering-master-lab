@@ -9,12 +9,12 @@ from app.schemas.llm_call import LLMCallRecord
 
 ModelT = TypeVar("ModelT", bound=BaseModel)
 
-# Default number of SDK retries on transient provider errors (429, 5xx, timeouts).
+# Default number of retries on transient provider errors (429, 5xx, timeouts).
 DEFAULT_MAX_RETRIES = 2
 
 
 class Message(TypedDict):
-    """One turn of a conversation. Both SDKs accept this shape as is."""
+    """One turn of a conversation, in the shape LiteLLM expects."""
 
     role: Literal["user", "assistant"]
     content: str
@@ -55,7 +55,7 @@ class LLMResult(BaseModel, Generic[ModelT]):
 
 
 class LLMAdapter(ABC):
-    """Common interface for LLM providers. Each provider has one adapter that hides its SDK."""
+    """Common interface for LLM providers. An adapter hides the library that calls them."""
 
     # Name used in settings (MAIN_LLM_PROVIDER) and in results. Set by each subclass.
     provider: str
@@ -69,7 +69,7 @@ class LLMAdapter(ABC):
         self.model = model
         # Output ceiling per reply, from settings (MAX_OUTPUT_TOKENS)
         self.max_output_tokens = max_output_tokens
-        # Transient-error retry ceiling passed to the provider SDK (LLM_MAX_RETRIES)
+        # Transient-error retry ceiling (LLM_MAX_RETRIES)
         self.max_retries = max_retries
 
     @abstractmethod

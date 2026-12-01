@@ -1,12 +1,13 @@
-from app.services.llm.anthropic_adapter import AnthropicAdapter
+from functools import partial
+
 from app.services.llm.base import DEFAULT_MAX_RETRIES, LLMAdapter
+from app.services.llm.litellm_adapter import LiteLLMAdapter
 from app.services.llm.mock_adapter import MockAdapter
-from app.services.llm.openai_adapter import OpenAIAdapter
 
 # Keys must match the values allowed by MainLLMProviderName in app/config/service.py.
-_ADAPTERS: dict[str, type[LLMAdapter]] = {
-    AnthropicAdapter.provider: AnthropicAdapter,
-    OpenAIAdapter.provider: OpenAIAdapter,
+_ADAPTERS = {
+    "anthropic": partial(LiteLLMAdapter, "anthropic"),
+    "openai": partial(LiteLLMAdapter, "openai"),
     MockAdapter.provider: MockAdapter,
 }
 
@@ -18,11 +19,11 @@ def build_adapter(
     max_output_tokens: int,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> LLMAdapter:
-    adapter_cls = _ADAPTERS.get(provider)
-    if adapter_cls is None:
+    adapter = _ADAPTERS.get(provider)
+    if adapter is None:
         # Settings already reject unknown providers; this guards direct callers.
         raise ValueError(f"Unsupported LLM provider: {provider}")
-    return adapter_cls(
+    return adapter(
         model=model,
         api_key=api_key,
         max_output_tokens=max_output_tokens,

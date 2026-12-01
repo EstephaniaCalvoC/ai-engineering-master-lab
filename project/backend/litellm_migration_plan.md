@@ -1,7 +1,7 @@
 # LiteLLM migration plan
 
 Date: 2026-11-30
-Status: phases 0 and 1 done (2026-11-30). Phase 2 not started. After a review of costs and benefits, the migration continues because the Master's project uses LiteLLM until the end. Behavior changes that come with it are accepted and recorded here.
+Status: phases 0 to 4 done (2026-12-01). Pending: phase 5. After a review of costs and benefits, the migration continues because the Master's project uses LiteLLM until the end. Behavior changes that come with it are accepted and recorded here.
 
 ## Goal
 
@@ -120,6 +120,18 @@ Then run the estimate integration tests (user, from their own terminal) to confi
 
 **Done when:** the phase 1 tests pass with the new adapter, and their behavior assertions are unchanged (only test setup and the documented differences may differ), and the integration tests pass.
 
+**Done.** Implemented on 2026-11-30. The integration tests passed on 2026-12-01 (reported by the user), so the real Anthropic API accepts the D6 request, and the `output_config` fallback is not needed.
+
+- All 16 known gaps are fixed. The phase 1 behavior assertions are unchanged, apart from the two accepted `Router` differences, which have their own tests.
+- Test setup changed in `set_timeout`, and the contract tests shorten the `Router` backoff. Tests were added for the retry count after cancellation, for production output, and for import side effects. Coverage that only the old SDK tests had was moved to the contract tests.
+- The old adapters and their tests are deleted (from phase 4): they could not work with the new `attempts.py`.
+- `app/__init__.py` sets the three LiteLLM variables. `app/config/logger.py` removes LiteLLM's log handlers and holds its loggers at `WARNING`.
+- The timeout is 300 s for both providers, per HTTP request.
+- `LLMError` has `http_status`, set by the adapter.
+- `app/` still imports `openai`, for the base classes of LiteLLM's errors.
+
+**Newly found difference: the `Router` also waits after the last failed retry,** before it raises the error. Measured with a 500: about 1.5 s with a limit of 1, 2.3 s with 2 and 4.3 s with 3. With `Retry-After: 10` and a limit of 1: 10 s. By the source, any `Retry-After` of up to 60 s is waited. A limit of 0 adds no such wait. The provider SDKs raised at once. It delays the fallback and the error the user sees. It is accepted like the other behavior changes, and is a question for the retries task.
+
 ### Phase 3: Tracing
 
 1. Add `openinference-instrumentation-litellm`.
@@ -128,6 +140,8 @@ Then run the estimate integration tests (user, from their own terminal) to confi
 4. Update the tracing tests.
 
 **Done when:** each attempt has one `llm_call` span with one provider span per HTTP request under it, for successful, retried, failed, streamed and cancelled calls.
+
+**Done** (2026-11-30). Both old instrumentors are removed, with their dependencies.
 
 Merge phases 2 and 3 together. The current instrumentors are not expected to trace all LiteLLM calls correctly.
 
@@ -138,7 +152,9 @@ Merge phases 2 and 3 together. The current instrumentors are not expected to tra
 3. Update `README.md`. Add any new environment variable to `.env.example` and the README table.
 4. Add AID-012 and the follow-up tasks to `project/backlog.md`.
 
-**Done when:** no code under `app/` imports a provider SDK.
+**Done when:** no code under `app/` calls a provider SDK. `openai` stays imported, only for its error classes (decided on 2026-12-01): LiteLLM's errors share no base class of their own and mostly subclass these, and LiteLLM installs the package anyway. `LITELLM_EXCEPTION_TYPES` was rejected: it doesn't cover every LiteLLM error class.
+
+**Done** (2026-12-01). The old adapters, their tests, the old instrumentors and `anthropic` are removed, and the docs and backlog are updated. `anthropic` was removed after the integration tests ran; the unit tests pass without it.
 
 ### Phase 5: Verification
 
@@ -155,6 +171,20 @@ Merge phases 2 and 3 together. The current instrumentors are not expected to tra
 
 **Done when:** every check passes. Then mark AID-012 as done.
 
+### Phase 5 results so far (2026-12-01)
+
+| Check | Result |
+|---|---|
+| Lint, format, tests | Passed: 538 passed, 2 integration tests skipped |
+| Integration tests | Passed, as reported by the user (run before `anthropic` was removed) |
+| Docker build | Passed, with `uv sync --locked` |
+| Image size | 629 MB to 1.27 GB in `docker image ls`; 133 MB to 297 MB in `docker image inspect`; `.venv` 179 MB to 436 MB. Baseline: commit `1d0f0e2`. |
+| Dry run | Passed in the new image with no network: health, estimate, two chat rounds and the simulated failures |
+| Extra: real adapter in the new image | With `APP_ENV=production`, no network and a fake provider: estimates and chats worked for both providers, and fallback worked in both. All server output was JSON, nothing went to stderr, and the checked key and content markers did not appear. Tracing started; its export to an unreachable collector failed as expected, and spans were not inspected. |
+| Fallback time, fake 500, retry limit 2 | With real backoff, one failing provider call took 3.9 to 5.8 s, streamed or not. Four fallback chats in the container took 4.4 to 6.1 s. A first run took 7.5 s, which was not reproduced or fully explained. |
+
+Pending, by the user: a real chat stream with each provider, a forced real fallback, Arize, and the comparison with the providers' usage pages.
+
 ## Phase 0 results
 
 Run on 2026-11-30 with Python 3.11, against a copy of the fake provider extended with failure cases. The spike ran with no network and an empty environment, outside the repository. No real provider was called, so nothing here shows what the real APIs accept.
@@ -165,7 +195,7 @@ Run on 2026-11-30 with Python 3.11, against a copy of the fake provider extended
 
 - The [attack follow-up](https://docs.litellm.ai/blog/security-incident-oct-21-2026-attack-chain) traces the attack to a leaked admin key, then stolen GitHub tokens. Only the 1.107.0 release is listed as malicious on PyPI. The pages read don't explicitly clear later releases, don't say whether PyPI wheels are signed or attested, and leave some process fixes unpublished.
 - 1.111.1 was uploaded on 2026-11-29 (confirmed in PyPI's JSON). 1.109.2 and 1.110.0 were less than two weeks old. 1.109.x has newer patches (up to 1.109.5) that were too recent. Their changes were not reviewed.
-- Pinning `litellm` alone is not enough: a plain `uv add` locked `boto3`, `botocore` and `regex` releases uploaded that same day. Limit every **new** package with `--exclude-newer-package <name>=2026-11-16T00:00:00Z`. A global `--exclude-newer` fails, because some current pins are newer. uv records these limits in `uv.lock`.
+- Pinning `litellm` alone is not enough: a plain `uv add` locked `boto3`, `botocore` and `regex` releases uploaded that same day. To resolve, limit every **new** package with `--exclude-newer-package <name>=2026-11-16T00:00:00Z` (a global `--exclude-newer` fails, because some current pins are newer). Then run `uv lock` again without the options: it keeps the locked versions. uv records the options in `uv.lock`, and with them `uv lock --check`, and so the Docker build's `--locked`, fails. The limits are therefore not enforced later: check upload dates again when upgrading.
 - No existing locked version changes. The `openai` range is compatible.
 - Wheels only (`--no-build`): the one `.pth` file is from `setuptools`, no malicious file from the incident was found, and installed files match their wheel records.
 - The local venv grew from 42 MB to 357 MB (`litellm`: 130 MB). The Docker image comparison is still pending. A warm `import litellm` took about 3.7 s.
@@ -246,7 +276,7 @@ Known differences from today, accepted for this migration:
 
 `retry_policy` was rejected. It stops the 403 retry when the 403 comes first, but then 409 and 502 (and OpenAI 529) are not retried. Also, once the first error is retryable, later 400, 401 and 403 errors are retried too.
 
-**Retry count:** pass a new `metadata={}` dict on each call and read `metadata["attempted_retries"]` afterwards. In the non-streaming status cases and the success and failure sequences tried, it equalled requests minus one. It is not a documented interface, so a test must check it against the requests the fake provider received. If the key is missing, report the count as unknown, never zero. Not checked: its value after cancellation.
+**Retry count:** pass a new `metadata={}` dict on each call and read `metadata["attempted_retries"]` afterwards. In the non-streaming status cases and the success and failure sequences tried, it equalled requests minus one. It is not a documented interface, so a test must check it against the requests the fake provider received. If the key is missing, report the count as unknown, never zero. A contract test now covers its value after a cancellation during a retry.
 
 Each HTTP request gets its own provider span (checked for failed `generate` retries). Today the SDK retries inside one span.
 
@@ -263,6 +293,7 @@ Start these after AID-012 is verified.
 The migration already retries with the `Router`. Questions to answer first:
 
 - Can each retry be logged, as AID-003 requires? (Backoff with jitter was observed or read in phase 0.)
+- Can the wait after the last failed retry be removed?
 - Should the OpenAI 403 and non-JSON retries be stopped, and how?
 - Can it keep both fallback rules: none on an invalid reply, and none after the first streamed piece?
 - Can each attempt still have its own record and span, with `fallback_used`?
