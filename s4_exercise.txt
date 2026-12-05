@@ -1,0 +1,137 @@
+✍️ Exercise: from chat to product interface 🔴
+Antonio Perez
+Updated Dec 1, 2026
+
+⏱ The deadline is Sunday, December 13, at the end of the day.
+
+Repository access
+
+The estimator we left at the end of session 03 works, but it has two problems that stem from the same decision: we've left the prompting in the user's hands, and the prompt lives as a string inside the code.
+
+Before the live session, we're going to fix both at once. By the time you join, your estimator will no longer be a chat: the frontend will have become a form that produces typed parameters, and the AI service will have moved the prompt out of the code into versioned Jinja2 templates. We'll work through the rest of the session's syllabus live on top of that base.
+
+The exercise is deliberately demanding. If you only get halfway, bring what you have: the live session starts with a short review of solutions, and from there we continue together. But those who finish it all will be able to focus on the new material instead of doing standard engineering while trying to follow along.
+
+Starting point
+What you have at the end of session 03:
+
+An AI service in FastAPI with a provider wrapper that abstracts OpenAI and Anthropic.
+A Streamlit client with a conversational chat interface (textarea + "Send" button).
+Exact-match caching, streaming and basic observability with structlog.
+An estimation prompt built as an f-string inside the endpoint or the wrapper.
+If you chose a stack other than Streamlit for the client in session 03 (remember that the frontend and business backend are your choice), translate the client steps to your stack: the pattern is identical, only the APIs change.
+
+Learning objectives
+By the end of this exercise you should be able to defend, in a technical conversation:
+
+Why a typed form produces a better product than a free textarea when the task space is bounded.
+Why a prompt in a .j2 file with a loader is more maintainable than an f-string in the endpoint.
+How a prompt is versioned, and why the v1/, v2/ convention is not optional.
+What a template test covers and what it doesn't.
+Tasks
+Part 1: Schemas and form in the client
+Define the contract between the client and the AI service with Pydantic v2 in the service, and the equivalent form in the client.
+
+In the AI service, in app/schemas.py:
+
+
+from enum import Enum
+from pydantic import BaseModel, Field
+
+class ProjectType(str, Enum):
+    MOBILE_APP = "mobile_app"
+    WEB_SAAS = "web_saas"
+    INTERNAL_TOOL = "internal_tool"
+    DATA_PIPELINE = "data_pipeline"
+
+class DetailLevel(str, Enum):
+    SUMMARY = "summary"
+    MEDIUM = "medium"
+    DETAILED = "detailed"
+
+class OutputFormat(str, Enum):
+    PHASES_TABLE = "phases_table"
+    LINE_ITEMS = "line_items"
+    NARRATIVE = "narrative"
+
+class EstimationRequest(BaseModel):
+    description: str = Field(min_length=20, max_length=2000)
+    project_type: ProjectType
+    detail_level: DetailLevel
+    output_format: OutputFormat
+
+class EstimationResponse(BaseModel):
+    text: str
+    prompt_version: str
+In the Streamlit client, replace the chat with a form using st.form. The idea is that submitting it produces an EstimationRequest and sends POST /estimate to the AI service with that JSON. The response is still free text for now; we'll structure it in the live session.
+
+If you want typing on the client too, you can reuse the Pydantic class, or define the equivalent in your stack if you chose another. It isn't mandatory, but it helps.
+
+Part 2: Prompt structure and loader in the AI service
+Create the following structure inside the AI service:
+
+
+app/
+├── prompts/
+│   ├── loader.py
+│   └── estimation/
+│       └── v1/
+│           ├── system.j2
+│           ├── user.j2
+│           └── examples.j2
+The three .j2 files must contain:
+
+system.j2: the model's role, general instructions, a conditional block based on output_format (how to format the output), and a conditional block based on detail_level (how much detail to give). It includes examples.j2 with {% include %}.
+user.j2: the block that wraps the user's project description.
+examples.j2: two or three few-shot examples of well-formed estimations. Invent plausible projects; don't copy from the exercise statement.
+loader.py must expose a function render_estimation_prompt(request, version="v1") -> tuple[str, str] that returns (system, user) ready to send to the model. Use a Jinja2 Environment with StrictUndefined, trim_blocks=True and lstrip_blocks=True. The signature must allow changing the version without touching the rest of the code.
+
+A minimal hint on Jinja2 if you haven't used it: {{ var }} interpolates, {% if %}...{% endif %} adds a condition, {% include "path" %} inserts another template. You can learn the syntax in five minutes from the official documentation.
+
+Part 3: Endpoint refactor
+Change the POST /estimate endpoint so that it:
+
+Accepts a body of type EstimationRequest.
+Calls render_estimation_prompt(request) to get (system, user).
+Calls the model with separate role: "system" and role: "user" messages (not concatenated into a single message).
+Returns an EstimationResponse with the text and prompt_version="v1".
+Keep the provider wrapper from session 03. The LLM call shouldn't change beyond passing two messages instead of one.
+
+Suggested default model: gpt-4o-mini or claude-haiku-4-5-20251001.
+
+Part 4: Template test
+In tests/prompts/test_estimation_v1.py (or wherever your test suite lives), add at least three tests that verify:
+
+The render literally includes the content of description inside the <project_description> block (or ## Project description if you go with Markdown).
+When output_format=phases_table, the system prompt contains the format's keyword (for example, "phases_table" or "confidence_pct" if you mention it in the instructions), and when it is narrative, it doesn't.
+When detail_level=detailed, the system prompt includes the extra instruction to list assumptions per phase, and when it is summary, that instruction doesn't appear.
+These tests must run in milliseconds, without touching external APIs. They test the template, not the model.
+
+Optional bonus (if you finish early)
+For those who want to go further before the live session, there are three natural extensions that we'll cover anyway, but getting ahead doesn't hurt:
+
+Real versioning: create a v2/ next to v1/ with a deliberate variation of the prompt (for example, a different tone or a different set of examples) and make the endpoint accept ?prompt_version=v2 as a query parameter.
+Similar-project context: add an optional field reference_projects: list[ReferenceProject] | None to the schema and have the template loop over it with {% for %} when present.
+Logging the rendered prompt: add structlog to the loader so that each render emits an event with the prompt version and a hash of the content. Useful for debugging in production.
+If you get stuck
+Jinja2: the official documentation covers 95% of what you'll use (variables, if, for, include).
+Streamlit forms: st.form and st.form_submit_button are the only two components you need.
+Pydantic v2 with enums: Python enums are automatically serialized to their string value when you call .model_dump(). If your client isn't Python, remember that the JSON you send must contain the exact strings ("mobile_app", not "MOBILE_APP").
+StrictUndefined: it's imported from jinja2. If it starts breaking on a variable you are passing, check for a typo between the name in the template and the name in the render context.
+Out of scope for this exercise
+Three topics are reserved for the live session; don't try to get ahead on them:
+
+Forcing structured JSON in the LLM output. For now the response is still free text.
+Output validation with guardrails.
+Semantic caching of responses. The exact-match cache from session 03 keeps working.
+These three topics require context and APIs that are introduced live. Implementing them on your own isn't a problem, but bear in mind that the solution shown in class may differ and you'll have to reconcile the two.
+
+Deliverable
+A pre-session-04 branch in your repository with all the changes.
+A brief README update on how to start the project and how to run the tests.
+A screenshot or GIF of the new interface working (optional, but it helps the live review).
+Submission deadline. Send the link to your branch to Santiago at least two days before the live session. Late submissions can't be included in the group review at the start of the session.
+
+Note on model_dump(): the hint under "If you get stuck" is slightly inaccurate, and I translated it as written. In Pydantic v2, plain .model_dump() keeps the enum members. Use .model_dump(mode="json") or .model_dump_json() to get plain strings. Because these enums subclass str, the difference often goes unnoticed.
+
+I can also save this translation to a file if you like.
