@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.services.llm import LLMInvalidResponse
-from tests.helpers.llm import FakeAdapter, sample_estimate
+from tests.helpers.llm import FakeAdapter, estimate_body, sample_estimate
 from tests.helpers.logs import events_named
 
 TRANSCRIPTION = "SECRET-TRANSCRIPTION " * 10
@@ -74,7 +74,7 @@ def test_an_invalid_id_gets_400_without_calling_the_llm(
     with caplog.at_level(logging.INFO):
         response = client.post(
             "/api/v1/estimate",
-            json={"transcription": TRANSCRIPTION},
+            json=estimate_body(TRANSCRIPTION),
             headers={"X-Request-ID": bad_id},
         )
 
@@ -104,9 +104,7 @@ def test_estimate_logs_share_the_request_id(client, fake_llm, caplog):
     fake_llm(reply=sample_estimate())
 
     with caplog.at_level(logging.INFO):
-        response = client.post(
-            "/api/v1/estimate", json={"transcription": TRANSCRIPTION}
-        )
+        response = client.post("/api/v1/estimate", json=estimate_body(TRANSCRIPTION))
 
     request_id = response.headers["X-Request-ID"]
     [call] = events_named(caplog, "llm_call_completed")
@@ -164,9 +162,7 @@ def test_llm_error_logs_leave_out_the_error_message(client, fake_llm, caplog):
     fake_llm(error=LLMInvalidResponse("quotes SECRET-REPLY"))
 
     with caplog.at_level(logging.INFO):
-        response = client.post(
-            "/api/v1/estimate", json={"transcription": TRANSCRIPTION}
-        )
+        response = client.post("/api/v1/estimate", json=estimate_body(TRANSCRIPTION))
 
     assert response.status_code == 502
     [event] = events_named(caplog, "llm_request_failed")

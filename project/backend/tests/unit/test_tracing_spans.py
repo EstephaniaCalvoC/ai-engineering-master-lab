@@ -19,6 +19,7 @@ from opentelemetry.trace import StatusCode
 from app.config import get_service_settings
 from app.config.tracing import FULL_CONTENT
 from tests.helpers.fake_provider import FakeProvider
+from tests.helpers.llm import estimate_body
 from tests.helpers.logs import events_named
 
 TRANSCRIPTION = "INPUT-MARKER " * 12
@@ -88,7 +89,12 @@ def start_client(start_app, auth_headers):
 
 def post(client, kind, body=None):
     path = "/api/v1/estimate" if kind == "estimate" else "/api/v1/estimate/chat"
-    return client.post(path, json=body or {"transcription": TRANSCRIPTION})
+    default = (
+        estimate_body(TRANSCRIPTION)
+        if kind == "estimate"
+        else {"transcription": TRANSCRIPTION}
+    )
+    return client.post(path, json=body or default)
 
 
 def named(spans, name):

@@ -1,30 +1,45 @@
 # schemas/estimation.py
+from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
-from app.config import get_service_settings
 from app.schemas.llm_call import LLMCallRecord
 
 
-class EstimationRequest(BaseModel):
-    transcription: str = Field(description="Client's meeting transcription")
+class ProjectType(str, Enum):
+    MOBILE_APP = "mobile_app"
+    WEB_SAAS = "web_saas"
+    INTERNAL_TOOL = "internal_tool"
+    DATA_PIPELINE = "data_pipeline"
 
-    @field_validator("transcription", mode="after")
-    @classmethod
-    def check_length(cls, value: str) -> str:
-        # Bounds come from settings so they can be tuned per deployment
-        settings = get_service_settings()
-        if not (
-            settings.MIN_TRANSCRIPTION_LENGTH
-            <= len(value)
-            <= settings.MAX_TRANSCRIPTION_LENGTH
-        ):
-            raise ValueError(
-                f"must be between {settings.MIN_TRANSCRIPTION_LENGTH} and "
-                f"{settings.MAX_TRANSCRIPTION_LENGTH} characters"
-            )
-        return value
+
+class DetailLevel(str, Enum):
+    SUMMARY = "summary"
+    MEDIUM = "medium"
+    DETAILED = "detailed"
+
+
+class OutputFormat(str, Enum):
+    PHASES_TABLE = "phases_table"
+    LINE_ITEMS = "line_items"
+    NARRATIVE = "narrative"
+
+
+class EstimationRequest(BaseModel):
+    description: str = Field(
+        min_length=20, max_length=2000, description="What the project must do"
+    )
+    project_type: ProjectType
+    detail_level: DetailLevel
+    output_format: OutputFormat
+
+    @property
+    def applied_detail_level(self) -> DetailLevel:
+        """Only the narrative has levels: the other formats always show everything."""
+        if self.output_format == OutputFormat.NARRATIVE:
+            return self.detail_level
+        return DetailLevel.DETAILED
 
 
 # The roles a task or a team member can have. A fixed list, so one role cannot come under
@@ -54,6 +69,10 @@ class Task(BaseModel):
 class Phase(BaseModel):
     name: str = Field(min_length=1, description="Phase name, such as 'Backend'")
     tasks: list[Task] = Field(min_length=1, description="Tasks of this phase")
+    assumptions: list[str] = Field(
+        default_factory=list,
+        description="Assumptions the hours of this phase depend on",
+    )
 
     @computed_field
     @property
@@ -135,10 +154,16 @@ class EstimationOutputData(BaseModel):
 
 
 class EstimationResponse(BaseModel):
-    # Plain-text estimate, kept for compatibility with existing clients
+    # The estimate as a narrative, at the applied detail level (app/services/narrative.py)
     estimation: str
     # The same estimate as structured data
     estimation_output_data: EstimationOutputData
+    # Set by the backend from the request, to tell the client which view to show
+    output_format: OutputFormat
+    # The level of `estimation`: always detailed for formats other than narrative
+    detail_level: DetailLevel
+    # Where the structured estimate came from
+    source: Literal["llm", "cache"]
     model: str
     provider: str
     # Version of the system prompt that produced this estimate (app/context/estimation/estimation_system_prompt.py)

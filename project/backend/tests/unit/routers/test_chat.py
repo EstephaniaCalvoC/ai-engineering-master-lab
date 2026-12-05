@@ -8,7 +8,7 @@ from app.schemas.chat import ChatDelta, ChatFinal
 from app.services.chat_sessions import ChatSessionStore
 from app.services.llm import LLMInvalidResponse, LLMRateLimited, LLMUnavailable
 from app.services.llm.logged_adapter import LoggedAdapter
-from tests.helpers.llm import FakeAdapter, sample_estimate
+from tests.helpers.llm import FakeAdapter, estimate_body, sample_estimate
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:
@@ -251,7 +251,7 @@ def test_chat_and_estimate_responses_carry_the_call_records(
     use(stream_chunks=("STATUS: context\n", "## Goal"))
     chat = client.post("/api/v1/estimate/chat", json={"transcription": "A" * 120})
     use(reply=sample_estimate())
-    estimate = client.post("/api/v1/estimate", json={"transcription": "A" * 120})
+    estimate = client.post("/api/v1/estimate", json=estimate_body())
 
     for body, response, operation in (
         (parse_sse(chat.text)[-1][1], chat, "chat"),

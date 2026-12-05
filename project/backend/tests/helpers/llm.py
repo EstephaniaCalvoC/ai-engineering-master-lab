@@ -20,6 +20,17 @@ from app.services.llm import (
 MAX_OUTPUT_TOKENS = 16_000
 
 
+def estimate_body(description: str = "A" * 120, **fields: str) -> dict:
+    """A valid body for POST /api/v1/estimate."""
+    return {
+        "description": description,
+        "project_type": "web_saas",
+        "detail_level": "detailed",
+        "output_format": "narrative",
+        **fields,
+    }
+
+
 def sample_estimate() -> EstimationOutputData:
     """A valid estimate: 40 + 60 + 20 = 120 task hours, plus 10% contingency."""
     return EstimationOutputData(
@@ -27,6 +38,7 @@ def sample_estimate() -> EstimationOutputData:
             Phase(
                 name="Design",
                 tasks=[Task(name="UI/UX design", role="Product designer", hours=40)],
+                assumptions=["The client provides the brand guide"],
             ),
             Phase(
                 name="Development",

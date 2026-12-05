@@ -214,6 +214,7 @@ class MockAdapter(LLMAdapter):
                         tasks, k=self._random.randint(1, 3)
                     )
                 ],
+                assumptions=[f"[MOCK] The scope of {name.lower()} does not change"],
             )
             # Filtering PHASE_TASKS keeps the phases in project order
             for name, tasks in PHASE_TASKS.items()

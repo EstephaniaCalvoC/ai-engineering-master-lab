@@ -102,7 +102,7 @@ def _chat_error(exc: LLMError) -> ChatError:
 @router.post("/estimate", response_model=EstimationResponse)
 async def estimate(request: EstimationRequest):
     try:
-        result = await generate_estimation(request.transcription)
+        result = await generate_estimation(request)
     except LLMRateLimited as exc:
         _log_llm_error(logger.warning, "estimate", exc)
         raise HTTPException(

@@ -14,7 +14,7 @@ from app.context.estimation.estimation_system_prompt import (
     load_system_prompt,
 )
 from app.observability.spans import AppSpan
-from app.schemas.estimation import EstimationOutputData
+from app.schemas.estimation import EstimationOutputData, EstimationRequest
 from app.schemas.llm_call import LLMCallRecord
 from app.services.llm import (
     LLMAdapter,
@@ -25,6 +25,7 @@ from app.services.llm import (
     build_adapter,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
+from app.services.narrative import render_estimation
 
 logger = get_logger(__name__)
 settings = get_service_settings()
@@ -70,52 +71,6 @@ fallback_llm = (
 active_prompt = load_system_prompt(ACTIVE_PROMPT_VERSION)
 
 
-def format_hours(hours: float) -> str:
-    # 40.0 -> "40", 17.5 -> "17.5"
-    return f"{hours:g}"
-
-
-def render_estimation(estimate: EstimationOutputData) -> str:
-    """Render the structured estimate as the plain-text `estimation` field."""
-    # Tasks are numbered continuously across phases
-    n = 0
-    phase_blocks = []
-    for phase in estimate.phases:
-        # Without the blank line, Markdown joins a list that does not start at 1 to the
-        # phase line
-        lines = [f"**{phase.name}** ({format_hours(phase.hours)} hours)", ""]
-        for task in phase.tasks:
-            n += 1
-            lines.append(
-                f"{n}. {task.name} ({task.role}): {format_hours(task.hours)} hours"
-            )
-        phase_blocks.append("\n".join(lines))
-    tasks = "\n\n".join(phase_blocks)
-    team = " + ".join(
-        f"{member.count} × {member.role}" + (" (part-time)" if member.part_time else "")
-        for member in estimate.team
-    )
-    duration = estimate.duration
-    weeks = (
-        f"{duration.min_weeks} weeks"
-        if duration.min_weeks == duration.max_weeks
-        else f"{duration.min_weeks}–{duration.max_weeks} weeks"
-    )
-    # A blank line between the totals, so Markdown shows each on its own line
-    return (
-        "## Estimate\n"
-        "### Task breakdown:\n"
-        f"{tasks}\n\n"
-        f"**Task hours: {format_hours(estimate.task_hours)} hours**\n\n"
-        f"**Contingency ({estimate.contingency.percent:g}%): "
-        f"{format_hours(estimate.contingency_hours)} hours**\n"
-        f"{estimate.contingency.reason}\n\n"
-        f"**Total estimate: {format_hours(estimate.total_hours)} hours**\n\n"
-        f"**Recommended team: {team}**\n\n"
-        f"**Estimated duration: {weeks}**\n"
-    )
-
-
 def log_fallback(exc: Exception) -> None:
     logger.warning(
         "llm_fallback_triggered",
@@ -127,14 +82,14 @@ def log_fallback(exc: Exception) -> None:
     )
 
 
-async def generate_estimation(transcription: str) -> dict:
+async def generate_estimation(request: EstimationRequest) -> dict:
     # Added to every log of this call
     with bound_contextvars(operation="estimate", prompt_version=active_prompt.version):
         span = AppSpan("estimate")
-        span.set_input(transcription)
+        span.set_input(request.description)
         try:
             with span.activate():
-                result = await _generate_estimation(transcription)
+                result = await _generate_estimation(request)
         except asyncio.CancelledError:
             span.cancelled()
             raise
@@ -159,29 +114,35 @@ async def generate_estimation(transcription: str) -> dict:
             span.end()
 
 
-async def _generate_estimation(transcription: str) -> dict:
+async def _generate_estimation(request: EstimationRequest) -> dict:
     system_prompt = build_system_prompt(active_prompt)
 
     fallback_used = False
     # One record per attempt, in order. None comes from an adapter that is not logged.
     calls: list[LLMCallRecord | None] = []
     try:
-        result = await llm.generate(system_prompt, transcription, EstimationOutputData)
+        result = await llm.generate(
+            system_prompt, request.description, EstimationOutputData
+        )
     except FALLBACK_ERRORS as exc:
         if fallback_llm is None:
             raise
         log_fallback(exc)
         calls.append(exc.call)
         result = await fallback_llm.generate(
-            system_prompt, transcription, EstimationOutputData
+            system_prompt, request.description, EstimationOutputData
         )
         fallback_used = True
     calls.append(result.call)
 
     estimate = result.data
     return {
-        "estimation": render_estimation(estimate),
+        "estimation": render_estimation(estimate, request.applied_detail_level),
         "estimation_output_data": estimate,
+        "output_format": request.output_format,
+        "detail_level": request.applied_detail_level,
+        # Always the LLM until the exact-match cache is added
+        "source": "llm",
         "model": result.model,
         "provider": result.provider,
         "system_prompt_version": active_prompt.version,

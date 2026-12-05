@@ -8,12 +8,10 @@ from app.config import get_service_settings
 from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
 from app.context.estimation.estimation_system_prompt import ACTIVE_PROMPT_VERSION
 from app.schemas.estimation import (
-    Contingency,
-    DurationRange,
+    DetailLevel,
     EstimationOutputData,
-    Phase,
-    Task,
-    TeamMember,
+    EstimationRequest,
+    OutputFormat,
 )
 from app.services.llm import (
     LLMInvalidResponse,
@@ -21,60 +19,15 @@ from app.services.llm import (
     LLMUnavailable,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
-from tests.helpers.llm import FakeAdapter, drain, sample_estimate
+from app.services.narrative import render_estimation
+from tests.helpers.llm import FakeAdapter, drain, estimate_body, sample_estimate
 from tests.helpers.logs import events_named
+
+REQUEST = EstimationRequest(**estimate_body())
 
 
 async def collect(pieces) -> list[str]:
     return [piece async for piece in pieces]
-
-
-def test_render_estimation_produces_text_estimate(estimation_service):
-    text = estimation_service.render_estimation(sample_estimate())
-
-    assert text == (
-        "## Estimate\n"
-        "### Task breakdown:\n"
-        "**Design** (40 hours)\n"
-        "\n"
-        "1. UI/UX design (Product designer): 40 hours\n"
-        "\n"
-        "**Development** (80 hours)\n"
-        "\n"
-        "2. Backend API (Backend developer): 60 hours\n"
-        "3. Authentication (Backend developer): 20 hours\n"
-        "\n"
-        "**Task hours: 120 hours**\n"
-        "\n"
-        "**Contingency (10%): 12 hours**\n"
-        "Unknown integrations\n"
-        "\n"
-        "**Total estimate: 132 hours**\n"
-        "\n"
-        "**Recommended team: 2 × Backend developer + 1 × Product designer (part-time)**\n"
-        "\n"
-        "**Estimated duration: 6–8 weeks**\n"
-    )
-
-
-def test_render_estimation_handles_fractions_and_single_week(estimation_service):
-    estimate = EstimationOutputData(
-        phases=[
-            Phase(
-                name="Research",
-                tasks=[Task(name="Spike", role="Tech lead", hours=17.5)],
-            )
-        ],
-        team=[TeamMember(role="Tech lead", count=1, part_time=False)],
-        duration=DurationRange(min_weeks=2, max_weeks=2),
-        contingency=Contingency(percent=0, reason="No known risks"),
-    )
-
-    text = estimation_service.render_estimation(estimate)
-
-    assert "1. Spike (Tech lead): 17.5 hours" in text
-    assert "**Total estimate: 17.5 hours**" in text
-    assert "**Estimated duration: 2 weeks**" in text
 
 
 def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
@@ -84,11 +37,14 @@ def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
     monkeypatch.setattr(estimation_service, "llm", fake)
     monkeypatch.setattr(estimation_service, "fallback_llm", None)
 
-    result = asyncio.run(estimation_service.generate_estimation("A" * 120))
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert result == {
-        "estimation": estimation_service.render_estimation(sample_estimate()),
+        "estimation": render_estimation(sample_estimate(), DetailLevel.DETAILED),
         "estimation_output_data": sample_estimate(),
+        "output_format": OutputFormat.NARRATIVE,
+        "detail_level": DetailLevel.DETAILED,
+        "source": "llm",
         "model": "fake-model",
         "provider": "fake",
         "system_prompt_version": ACTIVE_PROMPT_VERSION,
@@ -144,7 +100,7 @@ def test_generate_estimation_falls_back_on_provider_errors(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with caplog.at_level(logging.WARNING):
-        result = asyncio.run(estimation_service.generate_estimation("A" * 120))
+        result = asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert result["provider"] == "openai"
     assert result["model"] == "gpt-4o-fallback"
@@ -167,7 +123,7 @@ def test_generate_estimation_does_not_fall_back_on_invalid_response(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with pytest.raises(LLMInvalidResponse, match="bad schema"):
-        asyncio.run(estimation_service.generate_estimation("A" * 120))
+        asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert len(main.calls) == 1
     assert len(fallback.calls) == 0
@@ -181,7 +137,7 @@ def test_generate_estimation_propagates_error_when_no_fallback_configured(
     monkeypatch.setattr(estimation_service, "fallback_llm", None)
 
     with pytest.raises(LLMUnavailable, match="main down"):
-        asyncio.run(estimation_service.generate_estimation("A" * 120))
+        asyncio.run(estimation_service.generate_estimation(REQUEST))
 
 
 def test_generate_estimation_propagates_fallback_error_when_both_fail(
@@ -195,7 +151,7 @@ def test_generate_estimation_propagates_fallback_error_when_both_fail(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with pytest.raises(LLMRateLimited, match="fallback limited"):
-        asyncio.run(estimation_service.generate_estimation("A" * 120))
+        asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert len(main.calls) == 1
     assert len(fallback.calls) == 1
@@ -350,7 +306,7 @@ def test_estimate_reports_the_failed_attempt_and_the_fallback(
         FakeAdapter(reply=sample_estimate(), provider="openai"),
     )
 
-    result = asyncio.run(estimation_service.generate_estimation("A" * 120))
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     calls = result["llm_calls"]
     assert summary(calls) == FAILED_THEN_FALLBACK

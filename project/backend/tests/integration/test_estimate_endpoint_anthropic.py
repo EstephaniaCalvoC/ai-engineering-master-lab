@@ -10,6 +10,7 @@ tests/integration/conftest.py, which sets the env vars and reloads the service m
 """
 
 from app.schemas.estimation import EstimationResponse
+from tests.helpers.llm import estimate_body
 
 
 def test_estimate_returns_structured_estimate_from_anthropic(
@@ -21,9 +22,7 @@ def test_estimate_returns_structured_estimate_from_anthropic(
         MAIN_PROVIDER_API_KEY="ANTHROPIC_API_KEY",
     )
 
-    response = client.post(
-        "/api/v1/estimate", json={"transcription": sample_transcript}
-    )
+    response = client.post("/api/v1/estimate", json=estimate_body(sample_transcript))
 
     assert response.status_code == 200, response.text
     body = EstimationResponse.model_validate(response.json())
