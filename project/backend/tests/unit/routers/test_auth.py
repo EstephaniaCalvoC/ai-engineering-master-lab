@@ -3,8 +3,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.config import AuthSettings, get_auth_settings
+from tests.helpers.llm import estimate_body
 
-VALID_BODY = {"transcription": "A" * 120}
+VALID_BODY = estimate_body()
 
 
 @pytest.mark.parametrize(
@@ -18,7 +19,7 @@ VALID_BODY = {"transcription": "A" * 120}
     ],
     ids=["missing", "empty", "wrong", "non-ascii"],
 )
-@pytest.mark.parametrize("path", ["/api/v1/estimate", "/api/v1/estimate/chat"])
+@pytest.mark.parametrize("path", ["/api/v1/estimate"])
 def test_rejected_request_never_reaches_the_services(
     main_llm, monkeypatch, path, headers
 ):
@@ -28,8 +29,6 @@ def test_rejected_request_never_reaches_the_services(
         raise AssertionError("an unauthenticated request reached the service layer")
 
     monkeypatch.setattr(router_module, "generate_estimation", fail)
-    monkeypatch.setattr(router_module, "open_turn", fail)
-    monkeypatch.setattr(router_module, "stream_refinement_chat", fail)
     from app.main import app
 
     response = TestClient(app).post(path, json=VALID_BODY, headers=headers)
@@ -57,14 +56,10 @@ def test_every_api_v1_route_requires_the_key(main_llm):
 def test_valid_key_is_accepted(main_llm, auth_headers):
     from app.main import app
 
-    # An unknown session gets past authentication and reaches the session lookup
-    response = TestClient(app).post(
-        "/api/v1/estimate/chat",
-        json={"session_id": "nope", "answer": "x"},
-        headers=auth_headers,
-    )
+    # An empty body gets past authentication and fails validation, not the key check
+    response = TestClient(app).post("/api/v1/estimate", json={}, headers=auth_headers)
 
-    assert response.status_code == 404
+    assert response.status_code == 422
 
 
 def test_health_needs_no_key():

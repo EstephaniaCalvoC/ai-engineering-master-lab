@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from tests.helpers.llm import sample_estimate
 
-CHAT_REPLY = "STATUS: questions\nREPLY-MARKER?"
+STREAM_REPLY = "Streamed text REPLY-MARKER?"
 USAGE = {"input": 100, "cache_read": 30, "cache_write": 10, "output": 20}
 # How long a "hang" request stays unanswered
 HANG_SECONDS = 2.0
@@ -38,7 +38,7 @@ class FakeProvider:
         # Fails this many requests with a 500, then succeeds
         self.fail_next = 0
         self.estimate_reply: str = sample_estimate().model_dump_json()
-        self.chat_reply: str = CHAT_REPLY
+        self.stream_reply: str = STREAM_REPLY
         # Pause before the end of a stream, to leave time to disconnect
         self.stream_pause = 0.0
         # How requests are answered. "ok", an HTTP error status such as "429", or:
@@ -181,7 +181,10 @@ class FakeProvider:
             ),
             (
                 "content_block_delta",
-                {"index": 0, "delta": {"type": "text_delta", "text": self.chat_reply}},
+                {
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": self.stream_reply},
+                },
             ),
             ("content_block_stop", {"index": 0}),
             (
@@ -223,7 +226,7 @@ class FakeProvider:
                 "choices": [choice],
                 "usage": usage,
             }
-        delta = {"role": "assistant", "content": self.chat_reply}
+        delta = {"role": "assistant", "content": self.stream_reply}
         chunks = [
             {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
             {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},

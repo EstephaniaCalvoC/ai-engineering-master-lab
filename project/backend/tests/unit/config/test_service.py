@@ -207,42 +207,6 @@ def test_get_service_settings_returns_cached_instance(main_llm):
     assert get_service_settings() is get_service_settings()
 
 
-def test_transcription_length_bounds_have_defaults(main_llm):
-    settings = ServiceSettings()
-
-    assert settings.MIN_TRANSCRIPTION_LENGTH == 100
-    assert settings.MAX_TRANSCRIPTION_LENGTH == 20_000
-
-
-def test_transcription_length_bounds_can_be_overridden(main_llm, monkeypatch):
-    monkeypatch.setenv("MIN_TRANSCRIPTION_LENGTH", "10")
-    monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "5000")
-
-    settings = ServiceSettings()
-
-    assert settings.MIN_TRANSCRIPTION_LENGTH == 10
-    assert settings.MAX_TRANSCRIPTION_LENGTH == 5000
-
-
-def test_min_transcription_length_above_max_is_rejected(main_llm, monkeypatch):
-    monkeypatch.setenv("MIN_TRANSCRIPTION_LENGTH", "600")
-    monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "500")
-
-    with pytest.raises(ValidationError, match="must not be greater than"):
-        ServiceSettings()
-
-
-def test_transcription_length_bounds_must_be_positive(main_llm, monkeypatch):
-    monkeypatch.setenv("MAX_TRANSCRIPTION_LENGTH", "0")
-
-    with pytest.raises(ValidationError) as exc:
-        ServiceSettings()
-
-    assert {error["loc"][0] for error in exc.value.errors()} == {
-        "MAX_TRANSCRIPTION_LENGTH"
-    }
-
-
 def test_max_output_tokens_defaults_to_16000(main_llm):
     assert ServiceSettings().MAX_OUTPUT_TOKENS == 16_000
 

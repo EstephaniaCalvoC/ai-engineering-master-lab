@@ -36,9 +36,11 @@ from app.services.llm.errors import (
 GENERATE_DELAY_SECONDS = 1.0
 CHUNK_DELAY_SECONDS = 0.05
 
-# Heading of FINAL_ROUND_NOTICE in app/services/refinement.py, which cannot be imported
-# here without a circular import. A test fails if the two stop matching.
-FINAL_ROUND_MARKER = "## Final round notice"
+# The plain-text reply of stream(). Its line break is kept, as a provider's reply keeps it.
+STREAM_REPLY = (
+    "[MOCK] Invented reply, streamed piece by piece so the client's streaming state is visible.\n"
+    "The text keeps its line breaks, as a provider's reply does.\n"
+)
 
 # A marker in the user's message makes the mock fail, to try the client's error states
 ERROR_MARKERS: dict[str, type[Exception]] = {
@@ -91,43 +93,6 @@ CONTINGENCY_REASONS = (
     "Limited client availability",
 )
 
-QUESTIONS = (
-    "How many users do you expect, and how many at the same time?",
-    "Which platforms must the product run on: web, iOS or Android?",
-    "Which external systems does it need to integrate with?",
-    "Is there data to migrate from an existing system?",
-    "Is there a fixed deadline or budget?",
-    "Are there security or regulatory requirements?",
-    "What is explicitly out of scope for the first release?",
-)
-
-CONTEXT_SECTIONS = {
-    "Goal": (
-        "Replace a manual process with a web application.",
-        "Let customers serve themselves online.",
-    ),
-    "Scope": (
-        "- User accounts and roles\n- Dashboard with reports\n- Email notifications",
-        "- Product catalogue\n- Online booking\n- Admin back office",
-    ),
-    "Users": (
-        "About 50 internal users.",
-        "Around 5,000 customers and 10 administrators.",
-    ),
-    "Integrations": (
-        "A payment provider and an email service.",
-        "An existing CRM through its REST API.",
-    ),
-    "Constraints": (
-        "Web only. First release in four months.",
-        "Personal data must stay in the EU.",
-    ),
-    "Assumptions": (
-        "- The client provides the content.\n- No data migration is needed.",
-        "- One language only.\n- A product owner is available every week.",
-    ),
-}
-
 
 class MockAdapter(LLMAdapter):
     """Returns random replies in the formats the services expect. It never uses the network."""
@@ -178,19 +143,12 @@ class MockAdapter(LLMAdapter):
         messages: list[Message],
         stats: StreamStats | None = None,
     ) -> AsyncIterator[str]:
-        # Only the newest message is checked, so a marker can target any round
+        # Only the newest message is checked, so a marker can target any call
         user_message = messages[-1]["content"]
         _raise_marked_error(user_message)
 
-        # Questions on the first round; the context once the user has answered
-        answered = any(message["role"] == "assistant" for message in messages)
-        if answered or FINAL_ROUND_MARKER in system_prompt:
-            reply = f"STATUS: context\n{self._random_context()}"
-        else:
-            reply = f"STATUS: questions\n{self._random_questions()}"
-
         # Small pieces that keep all the whitespace, like a provider's tokens
-        pieces = re.findall(r"\S+\s*", reply)
+        pieces = re.findall(r"\S+\s*", STREAM_REPLY)
         fail_at = len(pieces) // 2 if MID_STREAM_MARKER in user_message else None
         for index, piece in enumerate(pieces):
             if index == fail_at:
@@ -199,7 +157,7 @@ class MockAdapter(LLMAdapter):
             yield piece
         if stats is not None:
             prompt = system_prompt + "".join(item["content"] for item in messages)
-            stats.usage = _invented_usage(prompt, reply)
+            stats.usage = _invented_usage(prompt, STREAM_REPLY)
 
     def _random_estimate(self) -> EstimationOutputData:
         chosen = set(
@@ -242,18 +200,6 @@ class MockAdapter(LLMAdapter):
         return EstimationOutputData(
             phases=phases, team=team, duration=duration, contingency=contingency
         )
-
-    def _random_questions(self) -> str:
-        questions = self._random.sample(QUESTIONS, k=self._random.randint(2, 5))
-        numbered = "\n".join(f"{n}. {text}" for n, text in enumerate(questions, 1))
-        return f"[MOCK] Please answer these questions:\n\n{numbered}"
-
-    def _random_context(self) -> str:
-        sections = "\n\n".join(
-            f"## {heading}\n{self._random.choice(options)}"
-            for heading, options in CONTEXT_SECTIONS.items()
-        )
-        return f"[MOCK] Invented project context.\n\n{sections}"
 
 
 def _invented_usage(prompt: str, reply: str) -> TokenUsage:

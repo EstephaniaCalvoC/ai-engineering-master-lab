@@ -1,7 +1,4 @@
 import asyncio
-from collections.abc import AsyncIterator
-from contextlib import aclosing
-from dataclasses import dataclass, field
 
 from structlog.contextvars import bound_contextvars
 
@@ -21,11 +18,8 @@ from app.schemas.estimation import (
 )
 from app.schemas.llm_call import LLMCallRecord
 from app.services.llm import (
-    LLMAdapter,
     LLMRateLimited,
     LLMUnavailable,
-    Message,
-    StreamStats,
     build_adapter,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
@@ -154,61 +148,3 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
         "fallback_used": fallback_used,
         "llm_calls": [call for call in calls if call is not None],
     }
-
-
-@dataclass
-class StreamRoute:
-    """Which provider produced a stream. Filled in while the stream runs, so the caller
-    can report it after the last piece."""
-
-    provider: str = ""
-    model: str = ""
-    fallback_used: bool = False
-    # One record per attempt, in order, added as each attempt ends
-    calls: list[LLMCallRecord] = field(default_factory=list)
-
-
-async def _recorded_stream(
-    adapter: LLMAdapter, system_prompt: str, messages: list[Message], route: StreamRoute
-) -> AsyncIterator[str]:
-    """Stream one attempt, and add its record to `route` however it ends."""
-    stats = StreamStats()
-    try:
-        async with aclosing(adapter.stream(system_prompt, messages, stats)) as reply:
-            async for piece in reply:
-                yield piece
-    finally:
-        if stats.record is not None:
-            route.calls.append(stats.record)
-
-
-async def stream_with_fallback(
-    system_prompt: str, messages: list[Message], route: StreamRoute
-) -> AsyncIterator[str]:
-    """Stream the plain-text reply piece by piece, and record the provider in `route`.
-
-    Fallback rule (D6): switch to the fallback provider only if the main stream fails
-    before it yields its first piece. Once a piece has reached the caller, a failure is
-    raised as is, so two providers' output is never mixed in one reply.
-    """
-    route.provider, route.model, route.fallback_used = llm.provider, llm.model, False
-    piece_sent = False
-    try:
-        async with aclosing(
-            _recorded_stream(llm, system_prompt, messages, route)
-        ) as reply:
-            async for piece in reply:
-                piece_sent = True
-                yield piece
-    except FALLBACK_ERRORS as exc:
-        if piece_sent or fallback_llm is None:
-            raise
-        log_fallback(exc)
-        route.provider = fallback_llm.provider
-        route.model = fallback_llm.model
-        route.fallback_used = True
-        async with aclosing(
-            _recorded_stream(fallback_llm, system_prompt, messages, route)
-        ) as reply:
-            async for piece in reply:
-                yield piece

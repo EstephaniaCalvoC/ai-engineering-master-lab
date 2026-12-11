@@ -132,32 +132,6 @@ def test_each_request_has_its_own_id(client, caplog):
     assert {event["level"] for event in events} == {"debug"}
 
 
-@pytest.mark.parametrize(
-    "chunks, outcome",
-    [
-        (("STATUS: questions\n", "SECRET-REPLY"), "llm_call_completed"),
-        # The service rejects the reply and stops reading it
-        (("SECRET-REPLY without a status line", "more"), "llm_call_cancelled"),
-    ],
-)
-def test_chat_stream_logs_the_call_with_the_request_id(
-    client, fake_llm, caplog, chunks, outcome
-):
-    fake_llm(stream_chunks=chunks)
-
-    with caplog.at_level(logging.INFO):
-        response = client.post(
-            "/api/v1/estimate/chat", json={"transcription": TRANSCRIPTION}
-        )
-
-    request_id = response.headers["X-Request-ID"]
-    [call] = events_named(caplog, outcome)
-    [done] = events_named(caplog, "request_completed")
-    assert call["request_id"] == done["request_id"] == request_id
-    assert call["operation"] == "chat"
-    assert "SECRET" not in caplog.text
-
-
 def test_llm_error_logs_leave_out_the_error_message(client, fake_llm, caplog):
     fake_llm(error=LLMInvalidResponse("quotes SECRET-REPLY"))
 

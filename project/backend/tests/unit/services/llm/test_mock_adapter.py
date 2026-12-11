@@ -11,17 +11,8 @@ from app.services.llm import (
     StreamStats,
     build_adapter,
 )
-from app.services.llm.mock_adapter import MockAdapter
+from app.services.llm.mock_adapter import STREAM_REPLY, MockAdapter
 from tests.helpers.llm import drain
-
-CONTEXT_HEADINGS = [
-    "## Goal",
-    "## Scope",
-    "## Users",
-    "## Integrations",
-    "## Constraints",
-    "## Assumptions",
-]
 
 
 def make_adapter(seed: int = 0) -> MockAdapter:
@@ -67,34 +58,9 @@ def test_generate_rejects_an_unknown_response_model():
         generate(make_adapter(), response_model=Other)
 
 
-def test_first_round_asks_numbered_questions():
-    text = stream_text(make_adapter(), [user("transcription")])
-
-    assert text.startswith("STATUS: questions\n[MOCK]")
-    assert "\n1. " in text
-
-
-@pytest.mark.parametrize(
-    "messages, system_prompt",
-    [
-        (
-            [
-                user("transcription"),
-                {"role": "assistant", "content": "STATUS: questions\n1. Why?"},
-                user("answer"),
-            ],
-            "prompt",
-        ),
-        ([user("transcription")], "prompt\n## Final round notice\n"),
-    ],
-    ids=["after_an_answer", "final_round"],
-)
-def test_writes_the_context_with_all_headings_in_order(messages, system_prompt):
-    text = stream_text(make_adapter(), messages, system_prompt)
-
-    assert text.startswith("STATUS: context\n[MOCK]")
-    headings = [line for line in text.splitlines() if line.startswith("## ")]
-    assert headings == CONTEXT_HEADINGS
+def test_stream_yields_the_plain_text_reply():
+    assert stream_text(make_adapter(), [user("text")]) == STREAM_REPLY
+    assert STREAM_REPLY.startswith("[MOCK]")
 
 
 @pytest.mark.parametrize(
@@ -120,18 +86,18 @@ def test_mid_stream_marker_fails_after_some_text():
             drain(make_adapter().stream("s", [user("[[mock:mid_stream]]")]), received)
         )
 
-    # Text after the status line arrived, so a client had something on screen
-    assert "".join(received).split("\n", 1)[1]
+    # Some text arrived before the failure, so a client had something on screen
+    assert "".join(received)
 
 
 def test_a_marker_in_an_earlier_message_is_ignored():
     messages = [
         user("[[mock:unavailable]]"),
-        {"role": "assistant", "content": "STATUS: questions\n1. Why?"},
+        {"role": "assistant", "content": "An earlier reply."},
         user("answer"),
     ]
 
-    assert stream_text(make_adapter(), messages).startswith("STATUS: context")
+    assert stream_text(make_adapter(), messages) == STREAM_REPLY
 
 
 def test_mock_adapter_invents_usage():

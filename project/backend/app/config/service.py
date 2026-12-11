@@ -35,13 +35,6 @@ class ServiceSettings(BaseSettings):
     # Name of the env var that holds the fallback provider's API key, e.g. OPENAI_API_KEY
     FALLBACK_PROVIDER_API_KEY: str | None = None
 
-    # Allowed transcription length in characters (limits prompt size and cost)
-    MIN_TRANSCRIPTION_LENGTH: int = Field(default=100, gt=0)
-    MAX_TRANSCRIPTION_LENGTH: int = Field(default=20_000, gt=0)
-
-    # Rounds of the refinement chat. In the last one the model must write the project context.
-    MAX_CLARIFICATION_ROUNDS: int = Field(default=3, ge=1)
-
     # Output ceiling per LLM reply, in tokens. Some OpenAI models reject values above 16384,
     # so the limit is 16000 and the default is the same.
     MAX_OUTPUT_TOKENS: int = Field(default=16_000, gt=0, le=16_000)
@@ -76,14 +69,6 @@ class ServiceSettings(BaseSettings):
                 "ANTHROPIC_API_KEY, not the API key itself"
             )
         return value
-
-    @model_validator(mode="after")
-    def validate_transcription_bounds(self):
-        if self.MIN_TRANSCRIPTION_LENGTH > self.MAX_TRANSCRIPTION_LENGTH:
-            raise ValueError(
-                "MIN_TRANSCRIPTION_LENGTH must not be greater than MAX_TRANSCRIPTION_LENGTH"
-            )
-        return self
 
     @field_validator("MODEL_PRICES_FILE", mode="before")
     @classmethod

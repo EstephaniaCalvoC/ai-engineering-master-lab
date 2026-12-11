@@ -31,8 +31,8 @@ from app.services.llm import (
 )
 from app.services.llm.logged_adapter import LoggedAdapter
 from tests.helpers.fake_provider import (
-    CHAT_REPLY,
     HANG_SECONDS,
+    STREAM_REPLY,
     USAGE,
     FakeProvider,
 )
@@ -212,7 +212,7 @@ def test_stream_yields_plain_text_and_reports_usage(provider, name):
 
     pieces = stream(make(name), stats)
 
-    assert "".join(pieces) == CHAT_REPLY
+    assert "".join(pieces) == STREAM_REPLY
     assert stats.usage == EXPECTED_USAGE
 
 
@@ -372,7 +372,7 @@ def test_cut_off_stream_is_invalid_and_keeps_its_usage(provider, name):
     with pytest.raises(LLMInvalidResponse) as caught:
         stream(make(name))
 
-    assert "".join(caught.value.pieces) == CHAT_REPLY
+    assert "".join(caught.value.pieces) == STREAM_REPLY
     assert caught.value.usage == EXPECTED_USAGE
 
 
@@ -385,7 +385,7 @@ def test_error_event_in_a_stream_is_unavailable(provider, name, mode):
     with pytest.raises(LLMUnavailable) as caught:
         stream(make(name))
 
-    assert "".join(caught.value.pieces) == CHAT_REPLY
+    assert "".join(caught.value.pieces) == STREAM_REPLY
 
 
 @pytest.mark.parametrize("name", PROVIDERS)
@@ -672,5 +672,5 @@ def test_production_output_has_no_content_or_key_even_if_errors_quote_it(
     captured = capsys.readouterr()
     output = captured.out + captured.err
     assert "llm_call_" in output
-    for secret in (SYSTEM_PROMPT, USER_MESSAGE, CHAT_REPLY, API_KEY):
+    for secret in (SYSTEM_PROMPT, USER_MESSAGE, STREAM_REPLY, API_KEY):
         assert secret not in output

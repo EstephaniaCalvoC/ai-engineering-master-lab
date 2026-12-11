@@ -55,7 +55,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [x] **S4-001-B** Add the `ProjectType`, `DetailLevel` and `OutputFormat` enums, and replace `EstimationRequest.transcription` with `description`, `project_type`, `detail_level` and `output_format`, in `app/schemas/estimation.py` (D4).
 - [x] **S4-002-B** Keep the structured output (`EstimationOutputData`, computed totals, `estimation` text, `llm_calls`, `system_prompt_version`). Add `assumptions` to `Phase` (D2), and add `output_format` (D1), the applied `detail_level` (D11) and `source: "llm" | "cache"` to `EstimationResponse`. Rewrite `render_estimation` so `estimation` is a narrative at the applied level (D11).
 - [x] **S4-003-B** Change `POST /api/v1/estimate` to take the new request. Render `(system, user)` with the loader, always with `detail_level=detailed` (D11), and send them as separate messages through the existing adapters, keeping the fallback and error mapping.
-- [ ] **S4-004-B** Remove `POST /api/v1/estimate/chat` and what only it uses: `services/refinement.py`, `services/chat_sessions.py`, `schemas/chat.py`, `schemas/refinement_prompt.py`, `context/refinement/`, `MAX_CLARIFICATION_ROUNDS` and their tests. Check `mock_adapter.py` for refinement-only replies (D9).
+- [x] **S4-004-B** Remove `POST /api/v1/estimate/chat` and what only it uses: `services/refinement.py`, `services/chat_sessions.py`, `schemas/chat.py`, `schemas/refinement_prompt.py`, `context/refinement/`, `MAX_CLARIFICATION_ROUNDS` and their tests. Check `mock_adapter.py` for refinement-only replies (D9).
 
 ### Jinja2 prompts
 
