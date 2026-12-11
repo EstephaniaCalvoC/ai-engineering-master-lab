@@ -166,7 +166,7 @@ class EstimationResponse(BaseModel):
     source: Literal["llm", "cache"]
     model: str
     provider: str
-    # Version of the system prompt that produced this estimate (app/context/estimation/estimation_system_prompt.py)
+    # Version of the prompt folder that produced this estimate (app/prompts/loader.py)
     system_prompt_version: str
     # True when the main provider failed and the fallback provider produced this estimate
     fallback_used: bool = False

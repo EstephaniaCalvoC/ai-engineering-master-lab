@@ -12,7 +12,7 @@ Basic flow:
 
 1. The client calls the `/api/v1/estimate` endpoint with the transcription.
 2. The router passes the request to the service layer, which calls an LLM with instructions to produce the estimation.
-3. The versioned system prompt in `app/context/` is loaded at startup. It includes the historical estimates (the examples) that are preloaded into the prompt. This is the CAG part: the context is cached and reused instead of being retrieved per request.
+3. The versioned prompt in `app/prompts/estimation/` is loaded at startup. It includes the historical estimates (the examples) that are preloaded into the prompt. This is the CAG part: the context is cached and reused instead of being retrieved per request.
 4. The LLM creates the estimation.
 5. A service function processes and formats the LLM response.
 6. The server responds with the formatted estimation.
@@ -27,7 +27,7 @@ The code is split into layers, each with one responsibility:
 | Business logic | `app/services/` | Prompt building and response processing. |
 | LLM adapters | `app/services/llm/` | A common `generate()` and `stream()` interface. One adapter calls both providers through [LiteLLM](https://docs.litellm.ai/); the other is the mock. |
 | Data contracts | `app/schemas/` | Request and response models. |
-| Reference data | `app/context/` | Versioned system prompts (`estimation_<version>.json`), each with its own examples, loaded into the prompt for CAG. |
+| Prompts | `app/prompts/` | Versioned Jinja2 prompts (`estimation/<version>/`: `system.j2`, `user.j2`, `examples.j2`), loaded into the prompt for CAG. A released version folder is never edited. |
 
 `app/config/` holds the centralized setup. `server.py` has `ServerSettings` (`APP_ENV`, `LOG_LEVEL`, `HOST`, `PORT`) and `service.py` has `ServiceSettings` (LLM provider, model, and API key settings). Use `get_server_settings()` and `get_service_settings()` to read them. `logger.py` configures structured logging (see [Logging](#logging)), `models.py` lists the allowed models and `pricing.py` reads their prices. `app/middleware/` gives each request an ID. `app/main.py` is the entry point that creates the FastAPI app.
 
@@ -57,19 +57,16 @@ estimator-cag/
 │   │   ├── __init__.py
 │   │   └── estimation.py     ← POST /api/v1/estimate and /estimate/chat
 │   │
-│   ├── context/              ← Versioned system prompts for CAG (reference data)
+│   ├── prompts/              ← Versioned Jinja2 prompts for CAG (reference data)
 │   │   ├── __init__.py
-│   │   ├── estimation/       ← Estimation system prompt
-│   │   │   ├── __init__.py
-│   │   │   ├── estimation_system_prompt.py  ← ACTIVE_PROMPT_VERSION, cached load and build functions
-│   │   │   ├── estimation_<version>.json ← One file per version: template and examples
-│   │   │   ├── estimation_samples_relevance.md ← Notes on the historical examples
-│   │   │   └── estimation_system_prompt_log.md ← Version history of the system prompt
-│   │   └── refinement/       ← Refinement chat system prompt
-│   │       ├── __init__.py
-│   │       ├── refinement_prompt.py  ← ACTIVE_REFINEMENT_PROMPT_VERSION and cached load function
-│   │       ├── refinement_<version>.json ← One file per version: the refinement prompt text
-│   │       └── refinement_prompt_log.md ← Version history of the refinement prompt
+│   │   ├── loader.py         ← ACTIVE_PROMPT_VERSION, cached load and render functions
+│   │   └── estimation/       ← Estimation prompt
+│   │       ├── v1/           ← One folder per version, never edited once released
+│   │       │   ├── system.j2
+│   │       │   ├── user.j2
+│   │       │   └── examples.j2
+│   │       ├── samples_relevance.md ← Notes on the historical examples
+│   │       └── prompt_log.md ← Version history of the prompts
 │   │
 │   ├── services/             ← Business logic (intelligence layer)
 │   │   ├── __init__.py
@@ -91,7 +88,6 @@ estimator-cag/
 │       ├── estimation.py
 │       ├── chat.py           ← Chat request and events
 │       ├── llm_call.py       ← Metadata of one LLM call, used in logs, spans and responses
-│       ├── estimation_system_prompt.py  ← SystemPrompt (JSON or markdown examples) and the example models
 │       └── refinement_prompt.py  ← RefinementPrompt (version and template)
 │
 ├── config/

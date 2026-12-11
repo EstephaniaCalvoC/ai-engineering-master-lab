@@ -1,22 +1,26 @@
+import json
+import re
 from typing import get_args
 
 import pytest
 from pydantic import ValidationError
 
-from app.context.estimation.estimation_system_prompt import (
+from app.prompts.loader import (
     ACTIVE_PROMPT_VERSION,
-    load_system_prompt,
+    PROMPTS_DIR,
+    render_estimation_prompt,
 )
 from app.schemas.estimation import (
     Contingency,
     DurationRange,
     EstimationOutputData,
+    EstimationRequest,
     Phase,
     Role,
     Task,
     TeamMember,
 )
-from tests.helpers.llm import sample_estimate
+from tests.helpers.llm import estimate_body, sample_estimate
 
 
 def test_totals_add_contingency_to_task_hours():
@@ -117,14 +121,22 @@ def test_team_must_match_the_task_roles(team, message):
 
 
 def test_active_prompt_names_every_role():
-    template = load_system_prompt(ACTIVE_PROMPT_VERSION).template
+    request = EstimationRequest(**estimate_body())
+    system, _ = render_estimation_prompt(request, ACTIVE_PROMPT_VERSION)
 
-    assert ", ".join(get_args(Role)) in template
+    assert ", ".join(get_args(Role)) in system
 
 
 def test_active_prompt_examples_follow_the_output_contract():
-    for example in load_system_prompt(ACTIVE_PROMPT_VERSION).examples:
-        estimate = EstimationOutputData.model_validate(example.estimation)
+    # The examples are JSON blocks inside the template file, so read them from there
+    text = (PROMPTS_DIR / ACTIVE_PROMPT_VERSION / "examples.j2").read_text(
+        encoding="utf-8"
+    )
+    blocks = re.findall(r"```json\n(.*?)\n```", text, re.DOTALL)
+    assert len(blocks) == 3
+
+    for block in blocks:
+        estimate = EstimationOutputData.model_validate(json.loads(block))
 
         assert not any("contingency" in p.name.lower() for p in estimate.phases)
         # The example must obey the capacity rule the prompt gives the model

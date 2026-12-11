@@ -1,14 +1,25 @@
-# System prompt log
+# Prompt log
 
-Version history of the estimation system prompt. The text and examples for each version are in `app/context/estimation/estimation_<version>.json` (for example `estimation_1_0_0.json`).
+Version history of the estimation prompt. Each version is a folder, `app/prompts/estimation/<version>/`, with `system.j2`, `user.j2` and `examples.j2`. The loader is `app/prompts/loader.py`.
 
-Each estimate returns the version that produced it (`system_prompt_version`). The active version is `ACTIVE_PROMPT_VERSION` in `app/context/estimation/estimation_system_prompt.py`. Evals can load any version with `load_system_prompt(version)`.
+Each estimate returns the version that produced it (`system_prompt_version`). The active version is `ACTIVE_PROMPT_VERSION` in `app/prompts/loader.py`.
 
-When you change the prompt or the examples:
+**Rule: a released version folder is never edited.** Estimates store the version that produced them, so changing a released folder would make old estimates untraceable. When the prompt or the examples change:
 
-1. Add a new JSON file named after the new version (for example `estimation_1_1_0.json`). Do not edit an existing version file, so old estimates stay traceable.
-2. Choose the version (semver: major for a change in the output contract, minor for a new instruction or example, patch for wording), and set `ACTIVE_PROMPT_VERSION` if it should be live.
+1. Copy the active folder to a new one, such as `v2/`, and make the changes there. Then the loader can select it by name.
+2. Set `ACTIVE_PROMPT_VERSION` if the new version should be live.
 3. Add an entry at the top of this log with the version, the date, and what changed and why.
+
+Entries from `v1` on use folder names. The entries below `v1` describe the JSON files of the earlier loader. Those files were removed when `v1/` was added, and they remain in git history before that commit.
+
+## v1 (2026-12-11)
+
+- Migrated from prompt 2.0.0, the only version in use, to Jinja2 templates in `app/prompts/estimation/v1/`. Set as the active version. Estimates report it as `system_prompt_version: "v1"`.
+- Role and method from 2.0.0. Each phase has `assumptions`: the model fills them at the `detailed` level and leaves them empty at the others.
+- Examples: three, in `examples.j2`, all following the current output schema. 2.0.0 had one, so two were written for v1.
+- `system.j2` has one block per `detail_level`. The endpoint always renders it with `detailed` (decision D11 in `project/backlog.md`), so the other blocks are not used in production.
+- Only 2.0.0 was migrated. The versions 1.0.0 to 1.2.7 and 2.0.0's JSON file were not carried over (decision D5 in `project/backlog.md`). They stay in git history.
+- `samples_relevance.md`, next to this log, ranks the historical samples by how useful they are as examples. It is a judgment, not data.
 
 ## 2.0.0 (2026-11-29)
 

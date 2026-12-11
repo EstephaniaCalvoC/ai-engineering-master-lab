@@ -64,7 +64,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
   - `user.j2`: the description inside `<project_description>`, plus the project type.
   - `examples.j2`: two or three examples. 2.0.0 has one, so write one or two more that follow the current output schema.
 - [x] **S4-006-B** Add `app/prompts/loader.py` with `render_estimation_prompt(request, version="v1") -> tuple[str, str]`, using `StrictUndefined`, `trim_blocks=True` and `lstrip_blocks=True`. A missing version fails at startup, not on the first request.
-- [ ] **S4-007-B** Remove the old JSON loader, its schemas and tests (D5). Record `v1` in the prompt log, with the rule that a released version folder is never edited.
+- [x] **S4-007-B** Remove the old JSON loader, its schemas and tests (D5). Record `v1` in the prompt log, with the rule that a released version folder is never edited.
 
 ### Exact-match cache
 
