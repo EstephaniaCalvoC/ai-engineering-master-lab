@@ -517,6 +517,7 @@ dependencies = [
     { name = "openinference-instrumentation-litellm" },
     { name = "pydantic-settings" },
     { name = "python-dotenv" },
+    { name = "redis" },
     { name = "redisvl" },
     { name = "structlog" },
 ]
@@ -538,6 +539,7 @@ requires-dist = [
     { name = "openinference-instrumentation-litellm", specifier = ">=0.1.58" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
+    { name = "redis", specifier = ">=8.2.0" },
     { name = "redisvl", specifier = ">=0.34.0" },
     { name = "structlog", specifier = ">=26.1.0" },
 ]
