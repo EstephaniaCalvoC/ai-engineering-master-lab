@@ -184,6 +184,8 @@ A dry run doesn't test the LiteLLM or provider calls, prompt quality or real res
 | `MAX_CLARIFICATION_ROUNDS` | No | Maximum rounds of the refinement chat. In the last round the model must write the project context. Defaults to `3`. |
 | `MAX_OUTPUT_TOKENS` | No | Maximum output tokens per LLM reply. Must not be greater than `16000`, since some OpenAI models reject larger values. Defaults to `16000`. |
 | `LLM_MAX_RETRIES` | No | Number of automatic retries on transient errors (408, 409, 429, 5xx, timeouts, connection errors), made by the LiteLLM `Router`. It also retries an OpenAI 403, and a non-streaming reply that isn't JSON. After the last failed retry it waits again before raising the error, so a fallback starts later. With a `Retry-After` header of up to 60 s, it waits that long. Defaults to `2`. Set to `0` to disable retries. |
+| `REDIS_URL` | No | Redis URL for the exact-match estimate cache, such as `redis://localhost:6379/0` or `rediss://` for TLS. It can hold a password, so keep it in `.env`. Empty (the default) turns the cache off. Must start with `redis://` or `rediss://`. |
+| `CACHE_TTL_SECONDS` | No | How long a cached estimate is kept, in seconds. Defaults to `86400` (24 hours). The cache key ignores the model and provider, so this also bounds how long an answer from an old model can be served. Must be greater than `0`. |
 | `HOST` | No | Server host. Defaults to `127.0.0.1`. |
 | `PORT` | No | Server port. Defaults to `8001`. |
 | `TRACING_ENABLED` | No | Enable or disable Arize AX tracing. Defaults to `true`. Tracing is skipped if `ARIZE_SPACE_ID` or `ARIZE_API_KEY` is unset. |

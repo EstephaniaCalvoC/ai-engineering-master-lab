@@ -2,10 +2,12 @@ import pytest
 
 from app.config import (
     AuthSettings,
+    CacheSettings,
     ServerSettings,
     ServiceSettings,
     TracingSettings,
     get_auth_settings,
+    get_cache_settings,
     get_server_settings,
     get_service_settings,
     get_tracing_settings,
@@ -15,6 +17,7 @@ KEY_VARS = ("TEST_MAIN_API_KEY", "TEST_FALLBACK_API_KEY")
 TEST_BACKEND_API_KEY = "test-backend-key-" + "x" * 32
 GETTERS = (
     get_auth_settings,
+    get_cache_settings,
     get_server_settings,
     get_service_settings,
     get_tracing_settings,
@@ -45,6 +48,7 @@ def isolated_env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     for name in (
         *AuthSettings.model_fields,
+        *CacheSettings.model_fields,
         *ServerSettings.model_fields,
         *ServiceSettings.model_fields,
         *TracingSettings.model_fields,
