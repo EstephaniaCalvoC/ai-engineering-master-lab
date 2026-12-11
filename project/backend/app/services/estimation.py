@@ -8,13 +8,17 @@ from structlog.contextvars import bound_contextvars
 from app.config import get_service_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
-from app.context.estimation.estimation_system_prompt import (
-    ACTIVE_PROMPT_VERSION,
-    build_system_prompt,
-    load_system_prompt,
-)
 from app.observability.spans import AppSpan
-from app.schemas.estimation import EstimationOutputData, EstimationRequest
+from app.prompts.loader import (
+    ACTIVE_PROMPT_VERSION,
+    check_prompt_version,
+    render_estimation_prompt,
+)
+from app.schemas.estimation import (
+    DetailLevel,
+    EstimationOutputData,
+    EstimationRequest,
+)
 from app.schemas.llm_call import LLMCallRecord
 from app.services.llm import (
     LLMAdapter,
@@ -67,8 +71,8 @@ fallback_llm = (
     else None
 )
 
-# Loaded once at import, so a missing or invalid prompt file fails at startup
-active_prompt = load_system_prompt(ACTIVE_PROMPT_VERSION)
+# Loaded once at import, so a missing or invalid prompt template fails at startup
+check_prompt_version(ACTIVE_PROMPT_VERSION)
 
 
 def log_fallback(exc: Exception) -> None:
@@ -84,7 +88,7 @@ def log_fallback(exc: Exception) -> None:
 
 async def generate_estimation(request: EstimationRequest) -> dict:
     # Added to every log of this call
-    with bound_contextvars(operation="estimate", prompt_version=active_prompt.version):
+    with bound_contextvars(operation="estimate", prompt_version=ACTIVE_PROMPT_VERSION):
         span = AppSpan("estimate")
         span.set_input(request.description)
         try:
@@ -115,22 +119,23 @@ async def generate_estimation(request: EstimationRequest) -> dict:
 
 
 async def _generate_estimation(request: EstimationRequest) -> dict:
-    system_prompt = build_system_prompt(active_prompt)
+    # Always detailed (D11): the user's level only shapes the narrative built below
+    system_prompt, user_message = render_estimation_prompt(
+        request, ACTIVE_PROMPT_VERSION, DetailLevel.DETAILED
+    )
 
     fallback_used = False
     # One record per attempt, in order. None comes from an adapter that is not logged.
     calls: list[LLMCallRecord | None] = []
     try:
-        result = await llm.generate(
-            system_prompt, request.description, EstimationOutputData
-        )
+        result = await llm.generate(system_prompt, user_message, EstimationOutputData)
     except FALLBACK_ERRORS as exc:
         if fallback_llm is None:
             raise
         log_fallback(exc)
         calls.append(exc.call)
         result = await fallback_llm.generate(
-            system_prompt, request.description, EstimationOutputData
+            system_prompt, user_message, EstimationOutputData
         )
         fallback_used = True
     calls.append(result.call)
@@ -145,7 +150,7 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
         "source": "llm",
         "model": result.model,
         "provider": result.provider,
-        "system_prompt_version": active_prompt.version,
+        "system_prompt_version": ACTIVE_PROMPT_VERSION,
         "fallback_used": fallback_used,
         "llm_calls": [call for call in calls if call is not None],
     }
@@ -207,16 +212,3 @@ async def stream_with_fallback(
         ) as reply:
             async for piece in reply:
                 yield piece
-
-
-async def stream_estimation_text(transcription: str) -> AsyncIterator[str]:
-    """Stream the plain-text estimation reply piece by piece (see stream_with_fallback)."""
-    async with aclosing(
-        stream_with_fallback(
-            build_system_prompt(active_prompt),
-            [{"role": "user", "content": transcription}],
-            StreamRoute(),
-        )
-    ) as reply:
-        async for piece in reply:
-            yield piece

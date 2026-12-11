@@ -54,16 +54,16 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 - [x] **S4-001-B** Add the `ProjectType`, `DetailLevel` and `OutputFormat` enums, and replace `EstimationRequest.transcription` with `description`, `project_type`, `detail_level` and `output_format`, in `app/schemas/estimation.py` (D4).
 - [x] **S4-002-B** Keep the structured output (`EstimationOutputData`, computed totals, `estimation` text, `llm_calls`, `system_prompt_version`). Add `assumptions` to `Phase` (D2), and add `output_format` (D1), the applied `detail_level` (D11) and `source: "llm" | "cache"` to `EstimationResponse`. Rewrite `render_estimation` so `estimation` is a narrative at the applied level (D11).
-- [ ] **S4-003-B** Change `POST /api/v1/estimate` to take the new request. Render `(system, user)` with the loader, always with `detail_level=detailed` (D11), and send them as separate messages through the existing adapters, keeping the fallback and error mapping.
+- [x] **S4-003-B** Change `POST /api/v1/estimate` to take the new request. Render `(system, user)` with the loader, always with `detail_level=detailed` (D11), and send them as separate messages through the existing adapters, keeping the fallback and error mapping.
 - [ ] **S4-004-B** Remove `POST /api/v1/estimate/chat` and what only it uses: `services/refinement.py`, `services/chat_sessions.py`, `schemas/chat.py`, `schemas/refinement_prompt.py`, `context/refinement/`, `MAX_CLARIFICATION_ROUNDS` and their tests. Check `mock_adapter.py` for refinement-only replies (D9).
 
 ### Jinja2 prompts
 
-- [ ] **S4-005-B** Add `jinja2` and create `app/prompts/estimation/v1/` with `system.j2`, `user.j2` and `examples.j2`.
+- [x] **S4-005-B** Add `jinja2` and create `app/prompts/estimation/v1/` with `system.j2`, `user.j2` and `examples.j2`.
   - `system.j2`: role and method from prompt 2.0.0, a block per `detail_level` (D11; none for `output_format`, D1), and `{% include %}` of the examples.
   - `user.j2`: the description inside `<project_description>`, plus the project type.
   - `examples.j2`: two or three examples. 2.0.0 has one, so write one or two more that follow the current output schema.
-- [ ] **S4-006-B** Add `app/prompts/loader.py` with `render_estimation_prompt(request, version="v1") -> tuple[str, str]`, using `StrictUndefined`, `trim_blocks=True` and `lstrip_blocks=True`. A missing version fails at startup, not on the first request.
+- [x] **S4-006-B** Add `app/prompts/loader.py` with `render_estimation_prompt(request, version="v1") -> tuple[str, str]`, using `StrictUndefined`, `trim_blocks=True` and `lstrip_blocks=True`. A missing version fails at startup, not on the first request.
 - [ ] **S4-007-B** Remove the old JSON loader, its schemas and tests (D5). Record `v1` in the prompt log, with the rule that a released version folder is never edited.
 
 ### Exact-match cache

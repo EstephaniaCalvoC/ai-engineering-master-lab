@@ -6,7 +6,7 @@ import pytest
 
 from app.config import get_service_settings
 from app.config.pricing import DEFAULT_PRICES_FILE, PriceCatalog
-from app.context.estimation.estimation_system_prompt import ACTIVE_PROMPT_VERSION
+from app.prompts.loader import ACTIVE_PROMPT_VERSION
 from app.schemas.estimation import (
     DetailLevel,
     EstimationOutputData,
@@ -24,6 +24,12 @@ from tests.helpers.llm import FakeAdapter, drain, estimate_body, sample_estimate
 from tests.helpers.logs import events_named
 
 REQUEST = EstimationRequest(**estimate_body())
+
+
+def stream_text(service):
+    return service.stream_with_fallback(
+        "prompt", [{"role": "user", "content": "A" * 120}], service.StreamRoute()
+    )
 
 
 async def collect(pieces) -> list[str]:
@@ -55,7 +61,10 @@ def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
     assert len(fake.calls) == 1
     system_prompt, user_message, response_model = fake.calls[0]
     assert "Example #1" in system_prompt
-    assert user_message == "A" * 120
+    assert "Level of detail: detailed" in system_prompt
+    assert "A" * 120 in user_message
+    assert user_message.startswith("<project_description>")
+    assert "Project type: web_saas" in user_message
     assert response_model is EstimationOutputData
 
 
@@ -157,7 +166,7 @@ def test_generate_estimation_propagates_fallback_error_when_both_fail(
     assert len(fallback.calls) == 1
 
 
-def test_stream_estimation_text_streams_main_provider_when_it_succeeds(
+def test_stream_with_fallback_streams_main_provider_when_it_succeeds(
     estimation_service, monkeypatch
 ):
     main = FakeAdapter(stream_chunks=("Hel", "lo"))
@@ -165,7 +174,7 @@ def test_stream_estimation_text_streams_main_provider_when_it_succeeds(
     monkeypatch.setattr(estimation_service, "llm", main)
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
-    pieces = asyncio.run(collect(estimation_service.stream_estimation_text("A" * 120)))
+    pieces = asyncio.run(collect(stream_text(estimation_service)))
 
     assert pieces == ["Hel", "lo"]
     assert len(main.stream_calls) == 1
@@ -180,7 +189,7 @@ def test_stream_estimation_text_streams_main_provider_when_it_succeeds(
         LLMUnavailable("provider down"),
     ],
 )
-def test_stream_estimation_text_falls_back_when_main_fails_before_first_piece(
+def test_stream_with_fallback_falls_back_when_main_fails_before_first_piece(
     estimation_service, monkeypatch, caplog, provider_error
 ):
     main = FakeAdapter(provider="anthropic", model="claude-main", error=provider_error)
@@ -193,9 +202,7 @@ def test_stream_estimation_text_falls_back_when_main_fails_before_first_piece(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with caplog.at_level(logging.WARNING):
-        pieces = asyncio.run(
-            collect(estimation_service.stream_estimation_text("A" * 120))
-        )
+        pieces = asyncio.run(collect(stream_text(estimation_service)))
 
     assert pieces == ["Fallback", " reply"]
     assert len(main.stream_calls) == 1
@@ -213,7 +220,7 @@ def test_stream_estimation_text_falls_back_when_main_fails_before_first_piece(
         LLMUnavailable("connection dropped"),
     ],
 )
-def test_stream_estimation_text_does_not_fall_back_after_first_piece(
+def test_stream_with_fallback_does_not_fall_back_after_first_piece(
     estimation_service, monkeypatch, provider_error
 ):
     main = FakeAdapter(stream_chunks=("partial",), mid_stream_error=provider_error)
@@ -223,16 +230,14 @@ def test_stream_estimation_text_does_not_fall_back_after_first_piece(
 
     received: list[str] = []
     with pytest.raises(type(provider_error), match=str(provider_error)):
-        asyncio.run(
-            drain(estimation_service.stream_estimation_text("A" * 120), received)
-        )
+        asyncio.run(drain(stream_text(estimation_service), received))
 
     assert received == ["partial"]
     assert len(main.stream_calls) == 1
     assert fallback.stream_calls == []
 
 
-def test_stream_estimation_text_does_not_fall_back_on_invalid_response(
+def test_stream_with_fallback_does_not_fall_back_on_invalid_response(
     estimation_service, monkeypatch
 ):
     main = FakeAdapter(error=LLMInvalidResponse("bad reply"))
@@ -241,13 +246,13 @@ def test_stream_estimation_text_does_not_fall_back_on_invalid_response(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with pytest.raises(LLMInvalidResponse, match="bad reply"):
-        asyncio.run(collect(estimation_service.stream_estimation_text("A" * 120)))
+        asyncio.run(collect(stream_text(estimation_service)))
 
     assert len(main.stream_calls) == 1
     assert fallback.stream_calls == []
 
 
-def test_stream_estimation_text_propagates_error_when_no_fallback_configured(
+def test_stream_with_fallback_propagates_error_when_no_fallback_configured(
     estimation_service, monkeypatch
 ):
     main = FakeAdapter(error=LLMUnavailable("main down"))
@@ -255,10 +260,10 @@ def test_stream_estimation_text_propagates_error_when_no_fallback_configured(
     monkeypatch.setattr(estimation_service, "fallback_llm", None)
 
     with pytest.raises(LLMUnavailable, match="main down"):
-        asyncio.run(collect(estimation_service.stream_estimation_text("A" * 120)))
+        asyncio.run(collect(stream_text(estimation_service)))
 
 
-def test_stream_estimation_text_propagates_fallback_error_when_both_fail(
+def test_stream_with_fallback_propagates_fallback_error_when_both_fail(
     estimation_service, monkeypatch
 ):
     main = FakeAdapter(error=LLMUnavailable("main down"))
@@ -269,7 +274,7 @@ def test_stream_estimation_text_propagates_fallback_error_when_both_fail(
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
 
     with pytest.raises(LLMRateLimited, match="fallback limited"):
-        asyncio.run(collect(estimation_service.stream_estimation_text("A" * 120)))
+        asyncio.run(collect(stream_text(estimation_service)))
 
     assert len(main.stream_calls) == 1
     assert len(fallback.stream_calls) == 1
