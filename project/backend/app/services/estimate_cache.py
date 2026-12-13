@@ -65,6 +65,17 @@ def cache_key(request: EstimationRequest, prompt_version: str) -> str:
     return KEY_PREFIX + hashlib.sha256(canonical_json(fields)).hexdigest()
 
 
+# Enough hex characters to tell estimates apart in the logs, and shorter than the full hash
+SHORT_KEY_LENGTH = 12
+
+
+def short_cache_key(request: EstimationRequest, prompt_version: str) -> str:
+    """The start of the cache key, for logs (S4-012). It is a hash, so no description is shown."""
+    return cache_key(request, prompt_version).removeprefix(KEY_PREFIX)[
+        :SHORT_KEY_LENGTH
+    ]
+
+
 class EstimateCache:
     def __init__(self, store: KeyValueStore, ttl_seconds: int):
         self._store = store

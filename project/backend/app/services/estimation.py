@@ -23,6 +23,7 @@ from app.services.estimate_cache import (
     CachedEstimate,
     EstimateCache,
     build_estimate_cache,
+    short_cache_key,
 )
 from app.services.llm import (
     LLMRateLimited,
@@ -147,9 +148,29 @@ async def generate_estimation(request: EstimationRequest) -> dict:
                 }
             )
             span.completed()
+            log_served(request, result)
             return result
         finally:
             span.end()
+
+
+def log_served(request: EstimationRequest, result: dict) -> None:
+    """One event for each estimate served, with its source and cost (S4-012).
+
+    The request ID and the prompt version come from the logging context. No description
+    or reply is logged: the cache key is a short hash of the description.
+    """
+    calls = result["llm_calls"]
+    costs = [call.cost_usd for call in calls]
+    logger.info(
+        "estimate_served",
+        source=result["source"],
+        cache_key=short_cache_key(request, ACTIVE_PROMPT_VERSION),
+        llm_calls=len(calls),
+        # None when any call's cost is unknown, so an unknown cost is never shown as zero
+        cost_usd=None if None in costs else round(sum(costs), 10),
+        fallback_used=result["fallback_used"],
+    )
 
 
 def build_result(

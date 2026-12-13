@@ -75,7 +75,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
 - [x] **S4-009-B** Add a cache service. Key: a hash of the canonical JSON of `description`, `project_type`, the prompt version and the response schema hash (D6). Value: the structured LLM response and its model and provider, validated again when read. `estimation`, `output_format` and `detail_level` are built for each request, not read from the stored entry.
 - [x] **S4-010-B** Wire it into the endpoint: validate, look up, call the LLM on a miss, store, return. Never cache errors or invalid replies. Store the fallback response when the main LLM call fails and the fallback answers (D8).
 - [x] **S4-011-B** Fail open: if Redis is down or an entry is invalid, log a warning and call the LLM.
-- [ ] **S4-012-B** Log one event per served estimate with `source=llm|cache`, the request ID, prompt version and a short cache key. No description or reply text. A cache hit reports no LLM calls and no cost.
+- [x] **S4-012-B** Log one event per served estimate with `source=llm|cache`, the request ID, prompt version and a short cache key. No description or reply text. A cache hit reports no LLM calls and no cost.
 
 ### Frontend
 
