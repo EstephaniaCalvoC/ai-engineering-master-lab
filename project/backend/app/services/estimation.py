@@ -1,5 +1,7 @@
 import asyncio
 
+from pydantic import ValidationError
+from redis.exceptions import RedisError
 from structlog.contextvars import bound_contextvars
 
 from app.config import get_cache_settings, get_service_settings
@@ -88,6 +90,36 @@ def log_fallback(exc: Exception) -> None:
     )
 
 
+def log_cache_failure(operation: str, exc: Exception) -> None:
+    # Only the error type: a Redis error message can carry the connection details
+    logger.warning(
+        "estimate_cache_failed", operation=operation, error_type=type(exc).__name__
+    )
+
+
+def read_cache(request: EstimationRequest) -> CachedEstimate | None:
+    """Return the cached estimate, or None on a miss. A failing cache counts as a miss, so
+    the request goes on to the LLM (S4-011)."""
+    if cache is None:
+        return None
+    try:
+        return cache.get(request, ACTIVE_PROMPT_VERSION)
+    except (RedisError, ValidationError) as exc:
+        # An invalid entry is a miss too: the next stored answer overwrites it
+        log_cache_failure("get", exc)
+        return None
+
+
+def write_cache(request: EstimationRequest, estimate: CachedEstimate) -> None:
+    if cache is None:
+        return
+    try:
+        cache.set(request, ACTIVE_PROMPT_VERSION, estimate)
+    except RedisError as exc:
+        # The answer is already computed, so the caller still gets it
+        log_cache_failure("set", exc)
+
+
 async def generate_estimation(request: EstimationRequest) -> dict:
     # Added to every log of this call
     with bound_contextvars(operation="estimate", prompt_version=ACTIVE_PROMPT_VERSION):
@@ -147,19 +179,18 @@ def build_result(
 
 
 async def _generate_estimation(request: EstimationRequest) -> dict:
-    if cache is not None:
-        cached = cache.get(request, ACTIVE_PROMPT_VERSION)
-        if cached is not None:
-            # A hit makes no LLM call, and this request did not use the fallback either
-            return build_result(
-                request,
-                cached.estimation_output_data,
-                source="cache",
-                model=cached.model,
-                provider=cached.provider,
-                fallback_used=False,
-                calls=[],
-            )
+    cached = read_cache(request)
+    if cached is not None:
+        # A hit makes no LLM call, and this request did not use the fallback either
+        return build_result(
+            request,
+            cached.estimation_output_data,
+            source="cache",
+            model=cached.model,
+            provider=cached.provider,
+            fallback_used=False,
+            calls=[],
+        )
 
     # Always detailed (D11): the user's level only shapes the narrative built below
     system_prompt, user_message = render_estimation_prompt(
@@ -184,16 +215,14 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
 
     # Only a reply that passed validation gets here. Errors and invalid replies raise
     # before this point, so they are never stored. A fallback answer is stored too (D8).
-    if cache is not None:
-        cache.set(
-            request,
-            ACTIVE_PROMPT_VERSION,
-            CachedEstimate(
-                estimation_output_data=result.data,
-                model=result.model,
-                provider=result.provider,
-            ),
-        )
+    write_cache(
+        request,
+        CachedEstimate(
+            estimation_output_data=result.data,
+            model=result.model,
+            provider=result.provider,
+        ),
+    )
 
     return build_result(
         request,

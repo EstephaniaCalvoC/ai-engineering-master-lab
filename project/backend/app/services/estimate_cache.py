@@ -18,6 +18,9 @@ from app.config.cache import CacheSettings
 from app.schemas.estimation import EstimationOutputData, EstimationRequest
 
 KEY_PREFIX = "estimate:"
+# Longest wait for one Redis command or connection. Past it the caller fails open and calls
+# the LLM (S4-011), so a Redis that accepts connections but never answers cannot hold a request.
+REDIS_TIMEOUT_SECONDS = 1.0
 
 
 class KeyValueStore(Protocol):
@@ -101,5 +104,9 @@ def build_estimate_cache(settings: CacheSettings) -> EstimateCache | None:
     """
     if settings.REDIS_URL is None:
         return None
-    client = Redis.from_url(settings.REDIS_URL.get_secret_value())
+    client = Redis.from_url(
+        settings.REDIS_URL.get_secret_value(),
+        socket_connect_timeout=REDIS_TIMEOUT_SECONDS,
+        socket_timeout=REDIS_TIMEOUT_SECONDS,
+    )
     return EstimateCache(client, ttl_seconds=settings.CACHE_TTL_SECONDS)
