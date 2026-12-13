@@ -1,14 +1,20 @@
 # Estimator frontend
 
-A Streamlit chat for the software estimator, with an editable estimate. It talks to the backend over HTTP and needs no provider API keys. It does need the backend's own key, `BACKEND_API_KEY`.
+A Streamlit app for the software estimator: describe a project, get an estimate you can edit, price in US dollars and download as Markdown. It talks to the backend over HTTP and needs no provider API keys. It does need the backend's own key, `BACKEND_API_KEY`.
 
 **Don't expose this app beyond your own machine.** It has no login, and it adds the backend key itself, so anyone who can open it can use the backend (SEC-006).
 
 ## What this version does
 
-- Streams the replies of `POST /api/v1/estimate/chat`: clarifying questions, or the refined project context.
-- When the project context is ready, shows **Generate estimate**. It sends the context to `POST /api/v1/estimate`.
-- Shows the result only as an editable **Proposed Estimation**:
+- **Home:** a **New estimation** button opens the form.
+- **Form:** the output format is chosen above the form: phases table, line items or narrative. Inside the form are the project description (20 to 2000 characters), the project type, and, for the narrative only, the detail level. **Generate estimate** sends them to `POST /api/v1/estimate`. A description that is too short is not sent. Errors from the backend, such as a validation error or a rejected key, are shown on the form, which stays open so you can correct it. **Back** returns to the home page.
+- **Estimate:** above the editor, the view for the chosen format:
+  - **Phases table:** one row per phase, with its number of tasks and its hours.
+  - **Line items:** one row per task, with its phase, role and hours.
+  - **Narrative:** the backend's text, at the detail level you chose.
+
+  These views come from the backend's reply and do not change when you edit below.
+- **Editable estimate:** the same structure as before, with the model's assumptions for each phase listed under it. The assumptions are read-only.
   - **Phases and Tasks:** a heading, name field and table of tasks (task, role, hours) for each phase. Roles come from a fixed list. **Add phase** adds a phase with one empty row, and the trash icon next to a phase heading deletes that phase and its tasks after you confirm. A new phase with no name and no tasks is left out.
   - **Team:** one line for each role assigned to a task, with its hours, hourly rate in USD, number of people, and full-time or part-time. People and time start as the model proposed them. A role you add starts as one full-time person with no rate. A role's settings return if you use it again. People and time don't change the price.
   - **Contingency:** the buffer as a percentage of the task hours, with the model's reason.
@@ -17,20 +23,14 @@ A Streamlit chat for the software estimator, with an editable estimate. It talks
   - **Price:** labor (hours × rate), contingency (that percentage of labor), other costs and total. While a role has no rate, labor, contingency and total show as incomplete. A missing rate is never counted as 0.
 
   You set every price. The model suggests none, and your rates and costs are never sent to the backend.
-
-  There is no project summary, because the estimate doesn't include one.
-- **Show metadata** appears after the first reply and opens a sidebar with the LLM calls, grouped into **Refinement step** and **Estimation step**. Each step has its totals and one **Call N** section per reply, with latency, retries, tokens, cache, cost and the request ID. When the fallback answered, the section shows both attempts.
+- **New estimation** on the estimate page discards the estimate and every edit, without asking first. The output format you chose stays selected.
+- **Show metadata** opens a sidebar with the **Estimation step**: its totals, then one section per estimate with its source (`LLM`, or `Cache` when the backend served it from its cache), prompt version, model, provider and LLM calls.
+  - A cache hit makes no LLM call, so its section says so and its totals are zero.
   - `—` means unknown, not zero. A total that leaves out unknown values says how many, such as `(+ 1 unknown)`. The mock has no prices, so a dry run shows no cost.
-  - Replies that fail completely are not listed, so the totals can be lower than what you are billed. The backend logs and traces have every call.
+  - Estimates that fail completely are not listed, so the totals can be lower than what you are billed. The backend logs and traces have every call.
   - The button is disabled while a call runs, because clicking it would interrupt the call. On desktop it is the only way to show or hide the sidebar.
-- **Download .md** saves the edited estimate. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
-- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first.
-
-The downloaded file holds your edited version, in the same sections. The backend's `estimation` text is not shown. Nothing is saved on the backend. The context is sent in the `transcription` field until the backend renames it (S3-027-B), so the transcription length limits apply to it too.
-
-The backend keeps the conversation and sends all of it to the model. The app sends only the new message: the transcript first, then each answer with the `session_id` from the previous reply. The transcript and your answers together must fit the backend's transcription length limits. When the project context is ready, the input is disabled.
-
-The backend keeps conversations in memory for up to an hour after the last reply. If it restarts or the conversation expires, the app asks you to paste the transcript again.
+- **Download .md** saves the edited estimate, in the same sections as the editor. It does not include the narrative or the assumptions. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
+- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first. Nothing is saved on the backend.
 
 ## Run
 
@@ -71,3 +71,5 @@ uv run pytest
 uv run ruff check
 uv run ruff format --check
 ```
+
+The tests cover the API client, the metadata, the estimate rules and the app's screens. The app tests run the script with Streamlit's `AppTest` and a fake backend, so they need no running backend.

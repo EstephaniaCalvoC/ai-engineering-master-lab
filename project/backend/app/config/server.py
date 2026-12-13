@@ -17,7 +17,7 @@ class ServerSettings(BaseSettings):
 
     @property
     def log_content(self) -> bool:
-        """Whether prompts, transcriptions and replies may be written to the logs."""
+        """Whether prompts, descriptions and replies may be written to the logs."""
         return self.APP_ENV == "development" and self.LOG_LEVEL == "DEBUG"
 
 

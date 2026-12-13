@@ -97,8 +97,8 @@ New work: the current code has only the provider's prompt cache, which is a diff
 
 ### Infrastructure and docs
 
-- [ ] **S4-020-I** Add a Redis service to `docker-compose.yml` and `docker-compose.real.yml`, with no public port. Use an image with the search module (needed by S4-O1), and decide how to run it without Docker.
-- [ ] **S4-021-I** Update the READMEs (how to start and test), the Postman collection and the integration tests.
+- [x] **S4-020-I** Add a Redis service to `docker-compose.yml` and `docker-compose.real.yml`, with no public port. Use an image with the search module (needed by S4-O1), and decide how to run it without Docker.
+- [x] **S4-021-I** Update the READMEs (how to start and test), the Postman collection and the integration tests.
 - [ ] **S4-022-I** `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` pass in `backend/` and `frontend/`, and CI is green.
 - [ ] **S4-023-I** Push `session_04` and send the link to Santiago at least two days before the live session (D10).
 

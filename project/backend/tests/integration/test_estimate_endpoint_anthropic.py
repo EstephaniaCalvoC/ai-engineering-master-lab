@@ -14,7 +14,7 @@ from tests.helpers.llm import estimate_body
 
 
 def test_estimate_returns_structured_estimate_from_anthropic(
-    make_client, sample_transcript
+    make_client, sample_description
 ):
     client = make_client(
         MAIN_LLM_PROVIDER="anthropic",
@@ -22,13 +22,17 @@ def test_estimate_returns_structured_estimate_from_anthropic(
         MAIN_PROVIDER_API_KEY="ANTHROPIC_API_KEY",
     )
 
-    response = client.post("/api/v1/estimate", json=estimate_body(sample_transcript))
+    response = client.post("/api/v1/estimate", json=estimate_body(sample_description))
 
     assert response.status_code == 200, response.text
     body = EstimationResponse.model_validate(response.json())
     assert body.provider == "anthropic"
     assert body.model == "claude-haiku-5-5"
     assert body.system_prompt_version
+    assert body.source == "llm"
+    assert body.output_format == "narrative"
+    assert body.detail_level == "detailed"
+    assert body.fallback_used is False
 
     assert body.estimation.startswith("## Estimate")
     print(body.estimation)

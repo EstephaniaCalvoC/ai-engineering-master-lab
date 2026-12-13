@@ -35,7 +35,7 @@ DEFAULT_SERVICE_ENV: dict[str, str] = {
     "BACKEND_API_KEY": TEST_BACKEND_API_KEY,
 }
 
-SAMPLE_TRANSCRIPT = """
+SAMPLE_DESCRIPTION = """
 Client: a regional logistics company. They need a web portal for dispatchers to assign
 deliveries to drivers. Dispatchers see a map of open orders and drag them onto a driver's
 route. Drivers get a mobile-friendly view of their stops, with navigation links and a
@@ -47,8 +47,8 @@ through the client's Azure Active Directory. Roughly 40 dispatchers and 300 driv
 
 
 @pytest.fixture
-def sample_transcript() -> str:
-    return SAMPLE_TRANSCRIPT
+def sample_description() -> str:
+    return SAMPLE_DESCRIPTION
 
 
 def _clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:

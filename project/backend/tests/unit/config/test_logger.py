@@ -122,7 +122,7 @@ def test_litellm_warnings_are_written_once_in_the_app_format(monkeypatch, capsys
 
 
 def fail_with_content():
-    transcription = SECRET + "-LOCAL"
+    description = SECRET + "-LOCAL"
     try:
         try:
             raise ValueError(f"cause quotes {SECRET}")
@@ -131,7 +131,7 @@ def fail_with_content():
     except RuntimeError:
         get_logger("app.example").exception("unexpected", error_detail=SECRET)
         logging.getLogger("uvicorn.error").exception("Exception in ASGI application")
-    return transcription
+    return description
 
 
 def test_production_tracebacks_have_types_and_frames_but_no_content(

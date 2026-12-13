@@ -19,6 +19,9 @@ services:
       TRACING_ENABLED: ${TRACING_ENABLED:-true}
       # Use the mounted file, even if the settings file points to a path on this machine
       MODEL_PRICES_FILE: ""
+      # The Redis service below. A REDIS_URL in backend/.env points to this machine (for a
+      # local run), which is wrong inside the container, so this value wins over it.
+      REDIS_URL: redis://redis:6379/0
     volumes:
       - ./backend/config:/app/config:ro
     ports:
@@ -31,6 +34,20 @@ services:
       retries: 3
       start_period: 10s
       start_interval: 1s
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # The exact-match cache (S4-020). Same image and pin as docker-compose.yml. No published
+  # port: only the backend reaches it.
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
 
   frontend:
     build:

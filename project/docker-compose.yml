@@ -19,6 +19,8 @@ services:
       MAIN_LLM_MODEL: mock-1
       FALLBACK_LLM_PROVIDER: ""
       TRACING_ENABLED: "false"
+      # The exact-match cache (S4-008). Its service has no published port.
+      REDIS_URL: redis://redis:6379/0
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8002"]
     volumes:
       # Model prices, read again when the file changes. The folder is mounted, not the
@@ -32,6 +34,22 @@ services:
       retries: 3
       start_period: 10s
       start_interval: 1s
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # The exact-match cache (S4-020). Redis Stack Server, not plain Redis, because the optional
+  # semantic cache (S4-O1) needs the search module, which this image includes. Pinned, so an
+  # upgrade is a deliberate change. No published port: only the backend reaches it, over the
+  # Compose network. Data is not kept across `make down`, which is fine for a cache.
+  redis:
+    image: redis/redis-stack-server:7.4.0-v8
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
 
   frontend:
     build:

@@ -3,7 +3,7 @@
 Application logs and the standard logging module (Uvicorn, libraries) share one format,
 written to stdout: readable lines in development, one JSON object per line in production.
 
-Content rule: prompts, transcriptions and replies are written only when APP_ENV is
+Content rule: prompts, descriptions and replies are written only when APP_ENV is
 development and LOG_LEVEL is DEBUG. To follow it, log them only under CONTENT_KEYS, which
 are removed otherwise. Never put them in the event name or under another key.
 """
