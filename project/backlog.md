@@ -32,7 +32,8 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [x] **D5. Which prompt versions to migrate.** Decided: migrate only 2.0.0, the one in use, as `v1/`. Delete the other versions (they stay in git history) and keep the log.
 - [x] **D6. Cache key.** Decided: the key has `description`, `project_type`, the prompt version and a hash of the response schema. `output_format` (D1) and `detail_level` (D11) are not in it. The main provider and model are **not** in it either, so after a model change, old answers are served until the TTL ends or the cache is cleared.
 - [x] **D7. Exact match with RedisVL.** Decided: a hash key with GET and SET with TTL, through the Redis client that RedisVL installs. RedisVL's `SemanticCache` is used only for the optional semantic cache (S4-O1-B).
-- [x] **D8. Fallback responses.** Decided: fallback responses are not stored in the cache.
+- [x] **D8. Fallback responses.** Decided: fallback responses are stored in the cache, like any LLM response. Errors and invalid replies are still not cached. **Changed from the first decision**, which kept fallback responses out of the cache.
+  - Consequence, accepted: a cache hit returns the model and provider of the answer, so for a fallback answer they are the fallback's, and `fallback_used` is `false` because the hit made no provider calls. Until the TTL ends, identical requests keep getting the fallback's answer even after the main provider recovers.
 - [x] **D9. Streaming code.** Decided: keep the adapters' `stream()` and its tests, and remove the service-level streaming helpers.
 - [x] **D10. Branch name.** Decided: keep working on `session_04`. The exercise asks for `pre-session-04`; check at submission whether the `session_04` link is accepted.
 - [x] **D11. Detail level.** Decided:
@@ -72,7 +73,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
 
 - [x] **S4-008-B** Add `redisvl`, and settings for the Redis URL and the TTL (`.env.example` too).
 - [x] **S4-009-B** Add a cache service. Key: a hash of the canonical JSON of `description`, `project_type`, the prompt version and the response schema hash (D6). Value: the structured LLM response and its model and provider, validated again when read. `estimation`, `output_format` and `detail_level` are built for each request, not read from the stored entry.
-- [ ] **S4-010-B** Wire it into the endpoint: validate, look up, call the LLM on a miss, store, return. Never cache errors or invalid replies. Never store fallback responses (D8).
+- [x] **S4-010-B** Wire it into the endpoint: validate, look up, call the LLM on a miss, store, return. Never cache errors or invalid replies. Store the fallback response when the main LLM call fails and the fallback answers (D8).
 - [ ] **S4-011-B** Fail open: if Redis is down or an entry is invalid, log a warning and call the LLM.
 - [ ] **S4-012-B** Log one event per served estimate with `source=llm|cache`, the request ID, prompt version and a short cache key. No description or reply text. A cache hit reports no LLM calls and no cost.
 
@@ -92,7 +93,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
   - the assumptions instruction is present for `detailed` and absent for `summary`.
 
   Also test the three narrative levels, and that `detail_level` is forced to `detailed` for the other formats (D11).
-- [ ] **S4-019-B** Tests with a fake Redis and a fake LLM: miss then hit (one LLM call), a different keyed field or prompt version misses, a different `output_format` or `detail_level` hits and returns the requested view, errors and fallback responses are not cached, Redis down still answers, and the logs report the source. Update the endpoint, schema and frontend tests for the new contract.
+- [ ] **S4-019-B** Tests with a fake Redis and a fake LLM: miss then hit (one LLM call), a different keyed field or prompt version misses, a different `output_format` or `detail_level` hits and returns the requested view, errors and invalid replies are not cached, a fallback response is cached (D8), Redis down still answers, and the logs report the source. Update the endpoint, schema and frontend tests for the new contract.
 
 ### Infrastructure and docs
 

@@ -2,7 +2,7 @@ import asyncio
 
 from structlog.contextvars import bound_contextvars
 
-from app.config import get_service_settings
+from app.config import get_cache_settings, get_service_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
 from app.observability.spans import AppSpan
@@ -17,6 +17,11 @@ from app.schemas.estimation import (
     EstimationRequest,
 )
 from app.schemas.llm_call import LLMCallRecord
+from app.services.estimate_cache import (
+    CachedEstimate,
+    EstimateCache,
+    build_estimate_cache,
+)
 from app.services.llm import (
     LLMRateLimited,
     LLMUnavailable,
@@ -65,6 +70,9 @@ fallback_llm = (
     else None
 )
 
+# Exact-match cache (D6, D7). None when REDIS_URL is empty, which turns the cache off
+cache: EstimateCache | None = build_estimate_cache(get_cache_settings())
+
 # Loaded once at import, so a missing or invalid prompt template fails at startup
 check_prompt_version(ACTIVE_PROMPT_VERSION)
 
@@ -112,7 +120,47 @@ async def generate_estimation(request: EstimationRequest) -> dict:
             span.end()
 
 
+def build_result(
+    request: EstimationRequest,
+    estimate: EstimationOutputData,
+    *,
+    source: str,
+    model: str,
+    provider: str,
+    fallback_used: bool,
+    calls: list[LLMCallRecord | None],
+) -> dict:
+    """The response for one request. The narrative and the view are built here, for each
+    request, so they are never read from the cache (D6, D11)."""
+    return {
+        "estimation": render_estimation(estimate, request.applied_detail_level),
+        "estimation_output_data": estimate,
+        "output_format": request.output_format,
+        "detail_level": request.applied_detail_level,
+        "source": source,
+        "model": model,
+        "provider": provider,
+        "system_prompt_version": ACTIVE_PROMPT_VERSION,
+        "fallback_used": fallback_used,
+        "llm_calls": [call for call in calls if call is not None],
+    }
+
+
 async def _generate_estimation(request: EstimationRequest) -> dict:
+    if cache is not None:
+        cached = cache.get(request, ACTIVE_PROMPT_VERSION)
+        if cached is not None:
+            # A hit makes no LLM call, and this request did not use the fallback either
+            return build_result(
+                request,
+                cached.estimation_output_data,
+                source="cache",
+                model=cached.model,
+                provider=cached.provider,
+                fallback_used=False,
+                calls=[],
+            )
+
     # Always detailed (D11): the user's level only shapes the narrative built below
     system_prompt, user_message = render_estimation_prompt(
         request, ACTIVE_PROMPT_VERSION, DetailLevel.DETAILED
@@ -134,17 +182,25 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
         fallback_used = True
     calls.append(result.call)
 
-    estimate = result.data
-    return {
-        "estimation": render_estimation(estimate, request.applied_detail_level),
-        "estimation_output_data": estimate,
-        "output_format": request.output_format,
-        "detail_level": request.applied_detail_level,
-        # Always the LLM until the exact-match cache is added
-        "source": "llm",
-        "model": result.model,
-        "provider": result.provider,
-        "system_prompt_version": ACTIVE_PROMPT_VERSION,
-        "fallback_used": fallback_used,
-        "llm_calls": [call for call in calls if call is not None],
-    }
+    # Only a reply that passed validation gets here. Errors and invalid replies raise
+    # before this point, so they are never stored. A fallback answer is stored too (D8).
+    if cache is not None:
+        cache.set(
+            request,
+            ACTIVE_PROMPT_VERSION,
+            CachedEstimate(
+                estimation_output_data=result.data,
+                model=result.model,
+                provider=result.provider,
+            ),
+        )
+
+    return build_result(
+        request,
+        result.data,
+        source="llm",
+        model=result.model,
+        provider=result.provider,
+        fallback_used=fallback_used,
+        calls=calls,
+    )

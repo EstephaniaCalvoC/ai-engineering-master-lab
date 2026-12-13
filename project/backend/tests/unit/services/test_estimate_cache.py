@@ -12,23 +12,8 @@ from app.services.estimate_cache import (
     build_estimate_cache,
     cache_key,
 )
+from tests.helpers.cache import FakeStore
 from tests.helpers.llm import estimate_body, sample_estimate
-
-
-class FakeStore:
-    """A dict standing in for Redis. Records the TTL of every write."""
-
-    def __init__(self):
-        self.data: dict[str, bytes] = {}
-        self.ttls: dict[str, int] = {}
-
-    def get(self, name: str) -> bytes | None:
-        return self.data.get(name)
-
-    def set(self, name: str, value: str, ex: int) -> bool:
-        self.data[name] = value.encode("utf-8")
-        self.ttls[name] = ex
-        return True
 
 
 def request(**fields) -> EstimationRequest:
