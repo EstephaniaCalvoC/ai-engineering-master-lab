@@ -1,34 +1,54 @@
-"""The metadata of the LLM calls, as the side panel shows it. No Streamlit code, so it
-can be tested alone.
+"""The metadata of the estimates, as the side panel shows it. No Streamlit code, so it can
+be tested alone.
 
-A history entry is one user action that succeeded: {"step": ..., "llm_calls": [...]}. It
-has more than one call when the main provider failed and the fallback answered. Actions
-that fail completely are not recorded, so the totals can be lower than the real cost.
+A history entry is one estimate the user got: {"step": ..., "source": ..., "model": ...,
+"provider": ..., "prompt_version": ..., "llm_calls": [...]}. A cache hit has no calls, so
+its list is empty. An estimate has more than one call when the main provider failed and
+the fallback answered. Estimates that fail completely are not recorded, so the totals can
+be lower than the real cost.
 
-The values come from the backend. None means unknown, and is never shown as zero.
+The values come from the backend. None means unknown, and is never shown as zero, except
+for a cache hit, which made no calls at all.
 """
 
-REFINEMENT = "refinement"
 ESTIMATION = "estimation"
 # In the order the panel shows them
-STEPS = ((REFINEMENT, "Refinement step"), (ESTIMATION, "Estimation step"))
+STEPS = ((ESTIMATION, "Estimation step"),)
 UNKNOWN = "—"
+# The labels of the backend's `source` values (api_client.SOURCES)
+SOURCE_LABELS = {"llm": "LLM", "cache": "Cache"}
 # Values up to this length stay on one line in the narrow sidebar
 MAX_UNBROKEN_CHARS = 12
-NO_BREAK_SPACE = "\u00a0"
+NO_BREAK_SPACE = " "
 
 
-def history_entry(step: str, response: dict) -> dict | None:
-    """The entry for one reply of the backend, or None when it has no call metadata."""
-    calls = response.get("llm_calls")
-    if not isinstance(calls, list):
+def history_entry(response: dict) -> dict | None:
+    """The entry for one estimate reply, or None when the reply has no known source."""
+    source = response.get("source")
+    if source not in SOURCE_LABELS:
         return None
-    calls = [call for call in calls if isinstance(call, dict)]
-    return {"step": step, "llm_calls": calls} if calls else None
+    raw_calls = response.get("llm_calls")
+    calls = (
+        [call for call in raw_calls if isinstance(call, dict)]
+        if isinstance(raw_calls, list)
+        else []
+    )
+    return {
+        "step": ESTIMATION,
+        "source": source,
+        "model": response.get("model"),
+        "provider": response.get("provider"),
+        "prompt_version": response.get("system_prompt_version"),
+        "llm_calls": calls,
+    }
 
 
 def step_entries(history: list[dict], step: str) -> list[dict]:
     return [entry for entry in history if entry["step"] == step]
+
+
+def format_source(value) -> str:
+    return SOURCE_LABELS.get(value, UNKNOWN)
 
 
 def format_text(value) -> str:
@@ -134,9 +154,14 @@ def totals(entries: list[dict]) -> list[tuple[str, str]]:
     """The totals over every call of the entries, as (label, value).
 
     A total adds the known values and says how many calls it leaves out, so a partial
-    total never looks complete.
+    total never looks complete. With no calls at all (only cache hits), every total is
+    zero: nothing was called, so nothing is unknown.
     """
     calls = [call for entry in entries for call in entry["llm_calls"]]
+    if not calls:
+        return [("LLM calls", format_count(0))] + [
+            (label, show(0)) for label, _, show in TOTAL_FIELDS
+        ]
     rows = [("LLM calls", format_count(len(calls)))]
     for label, key, show in TOTAL_FIELDS:
         known = [call[key] for call in calls if call.get(key) is not None]

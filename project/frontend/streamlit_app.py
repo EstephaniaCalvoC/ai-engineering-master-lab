@@ -1,4 +1,4 @@
-"""Streaming refinement chat, followed by an editable estimate."""
+"""Home page, a form for the project, and the estimate as an editable table."""
 
 import os
 from pathlib import Path
@@ -8,8 +8,11 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from api_client import ChatClientError, ChatStream, create_estimate
+from api_client import ApiClientError, create_estimate
 from estimate import (
+    DETAIL_LEVELS,
+    OUTPUT_FORMATS,
+    PROJECT_TYPES,
     ROLES,
     assigned_roles,
     build_estimate,
@@ -17,16 +20,18 @@ from estimate import (
     empty_phase,
     format_hours,
     format_weeks,
+    line_item_rows,
     phase_sections,
+    phases_table_rows,
     team_settings,
     to_markdown,
 )
 from metadata import (
     ESTIMATION,
-    REFINEMENT,
-    STEPS,
     attempt_title,
     call_sections,
+    format_source,
+    format_text,
     history_entry,
     markdown_table,
     step_entries,
@@ -39,29 +44,52 @@ API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
 # Secret: never show it, log it or put it in st.session_state
 BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "").strip()
 
-# "locked" removes Streamlit's own collapse control on desktop, so only our button shows
-# and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
-# showed it again.
-st.set_page_config(page_title="Software Estimator", initial_sidebar_state="locked")
-st.title("Software Estimator")
+# The backend's limits on the description (EstimationRequest in the backend schema)
+DESCRIPTION_MIN = 20
+DESCRIPTION_MAX = 2000
+DEFAULT_PROJECT_TYPE = "web_saas"
+DEFAULT_OUTPUT_FORMAT = "narrative"
+DEFAULT_DETAIL_LEVEL = "detailed"
 
-# The backend only accepts printable ASCII keys, and other text cannot go in a header
-if not (
-    BACKEND_API_KEY and BACKEND_API_KEY.isascii() and BACKEND_API_KEY.isprintable()
-):
-    st.error(
-        "BACKEND_API_KEY is missing or invalid. Set it to the backend's key and "
-        "restart the app."
-    )
-    st.stop()
+HOME = "home"
+FORM = "form"
+ESTIMATE = "estimate"
 
-# messages: what is shown on screen. The backend keeps the conversation itself, under
-# session_id, which is None until the first reply arrives.
-st.session_state.setdefault("messages", [])
-st.session_state.setdefault("session_id", None)
-st.session_state.setdefault("context_ready", False)
-# The backend's estimate, kept as received. The editor's widgets hold the user's changes.
-st.session_state.setdefault("estimate", None)
+# Everything that belongs to one estimate. "New estimation" removes all of it, so the next
+# estimate starts clean. The widget keys are removed by prefix, because the editor's keys
+# include the id of each phase.
+ESTIMATE_STATE_KEYS = (
+    "result",
+    "phases",
+    "team_settings",
+    "llm_history",
+    "show_metadata",
+    "contingency_percent",
+    "cost_editor",
+    "min_weeks",
+    "max_weeks",
+    "description",
+    "project_type",
+    "detail_level",
+)
+ESTIMATE_STATE_PREFIXES = (
+    "phase_name_",
+    "phase_tasks_",
+    "delete_phase_",
+    "team_",
+    "metadata_",
+)
+
+# The backend's key check and the app's screens need the same session state, so these
+# defaults are set on every run. A widget key that Streamlit has dropped gets its default
+# back here.
+st.session_state.setdefault("screen", HOME)
+st.session_state.setdefault("description", "")
+st.session_state.setdefault("project_type", DEFAULT_PROJECT_TYPE)
+st.session_state.setdefault("output_format", DEFAULT_OUTPUT_FORMAT)
+st.session_state.setdefault("detail_level", DEFAULT_DETAIL_LEVEL)
+# The backend's reply to the last estimate: the structured estimate and its metadata
+st.session_state.setdefault("result", None)
 # The editor's starting phases: the estimate's, then the ones the user adds
 st.session_state.setdefault("phases", [])
 # The rate, people and part-time of each role. Kept apart from the widgets, because
@@ -69,19 +97,50 @@ st.session_state.setdefault("phases", [])
 st.session_state.setdefault("team_settings", {})
 st.session_state.setdefault("estimate_requested", False)
 st.session_state.setdefault("estimate_error", None)
-# One entry for each successful call to the backend, for the metadata panel
+# One entry for each estimate the backend served, for the metadata panel
 st.session_state.setdefault("llm_history", [])
 st.session_state.setdefault("show_metadata", False)
 
+# "locked" removes Streamlit's own collapse control on desktop, so only our button shows
+# and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
+# showed it again.
+st.set_page_config(page_title="Software Estimator", initial_sidebar_state="locked")
+
+# The backend only accepts printable ASCII keys, and other text cannot go in a header
+if not (
+    BACKEND_API_KEY and BACKEND_API_KEY.isascii() and BACKEND_API_KEY.isprintable()
+):
+    st.title("Software Estimator")
+    st.error(
+        "BACKEND_API_KEY is missing or invalid. Set it to the backend's key and "
+        "restart the app."
+    )
+    st.stop()
+
+
+def go_home() -> None:
+    st.session_state.screen = HOME
+    st.session_state.estimate_error = None
+
+
+def start_new_estimation() -> None:
+    # Runs before the rerun, so the screen and the cleared widgets change together
+    for key in list(st.session_state):
+        if key in ESTIMATE_STATE_KEYS or key.startswith(ESTIMATE_STATE_PREFIXES):
+            del st.session_state[key]
+    st.session_state.estimate_requested = False
+    st.session_state.estimate_error = None
+    st.session_state.screen = FORM
+
 
 def request_estimate() -> None:
-    # Runs before the rerun, so the button is already disabled while the call runs
+    # Runs before the rerun, so the submit button is already disabled while the call runs
     st.session_state.estimate_requested = True
     st.session_state.estimate_error = None
 
 
-def record_metadata(step: str, response: dict) -> None:
-    if entry := history_entry(step, response):
+def record_metadata(response: dict) -> None:
+    if entry := history_entry(response):
         st.session_state.llm_history.append(entry)
 
 
@@ -92,24 +151,36 @@ def toggle_metadata() -> None:
 
 def show_metadata_panel(history: list[dict]) -> None:
     st.title("Metadata", anchor=False)
-    for step, title in STEPS:
-        entries = step_entries(history, step)
-        if not entries:
-            continue
-        st.header(title, anchor=False)
-        st.markdown("**Step totals**")
-        st.markdown(markdown_table(totals(entries)))
-        for number, entry in enumerate(entries, 1):
+    entries = step_entries(history, ESTIMATION)
+    if not entries:
+        return
+    st.header("Estimation step", anchor=False)
+    st.markdown("**Step totals**")
+    st.markdown(markdown_table(totals(entries)))
+    for number, entry in enumerate(entries, 1):
+        # The key keeps an expander open when a new estimate changes the page
+        with st.expander(f"Estimate {number}", key=f"metadata_estimation_{number}"):
+            st.markdown(
+                markdown_table(
+                    [
+                        ("Source", format_source(entry["source"])),
+                        ("Prompt version", format_text(entry["prompt_version"])),
+                        ("Model", format_text(entry["model"])),
+                        ("Provider", format_text(entry["provider"])),
+                    ]
+                )
+            )
             calls = entry["llm_calls"]
-            # The key keeps an expander open when a new call changes the page
-            with st.expander(f"Call {number}", key=f"metadata_{step}_{number}"):
-                for attempt, call in enumerate(calls, 1):
-                    # Expanders cannot be nested, so each attempt is a plain block
-                    prefix = f"Attempt {attempt}: " if len(calls) > 1 else ""
-                    st.markdown(f"**{prefix}{attempt_title(call)}**")
-                    for section, rows in call_sections(call):
-                        st.caption(section)
-                        st.markdown(markdown_table(rows))
+            if not calls:
+                # A cache hit: nothing was called, so there are no call details
+                st.caption("No LLM call: the estimate was served from the cache.")
+            for attempt, call in enumerate(calls, 1):
+                # Expanders cannot be nested, so each attempt is a plain block
+                prefix = f"Attempt {attempt}: " if len(calls) > 1 else ""
+                st.markdown(f"**{prefix}{attempt_title(call)}**")
+                for section, rows in call_sections(call):
+                    st.caption(section)
+                    st.markdown(markdown_table(rows))
 
 
 def with_id(phase: dict) -> dict:
@@ -118,22 +189,35 @@ def with_id(phase: dict) -> dict:
 
 
 def generate_estimate() -> None:
+    """Send the form to the backend. On success, open the estimate; on failure, show why."""
+    description = st.session_state.description
+    # The same rule as the backend, so a short description does not cost a call
+    if len(description) < DESCRIPTION_MIN:
+        st.session_state.estimate_error = (
+            f"The description must have at least {DESCRIPTION_MIN} characters."
+        )
+        st.session_state.estimate_requested = False
+        return
     try:
         with st.spinner("Generating the estimate..."):
             result = create_estimate(
                 API_BASE_URL,
-                st.session_state.last_final["project_context"],
+                description=description,
+                project_type=st.session_state.project_type,
+                detail_level=st.session_state.detail_level,
+                output_format=st.session_state.output_format,
                 api_key=BACKEND_API_KEY,
             )
-    except ChatClientError as exc:
+    except ApiClientError as exc:
         st.session_state.estimate_error = str(exc)
-    else:
-        record_metadata(ESTIMATION, result)
-        st.session_state.estimate = result["estimation_output_data"]
-        st.session_state.phases = [
-            with_id(phase) for phase in phase_sections(st.session_state.estimate)
-        ]
-        st.session_state.team_settings = team_settings(st.session_state.estimate)
+        st.session_state.estimate_requested = False
+        return
+    data = result["estimation_output_data"]
+    st.session_state.result = result
+    record_metadata(result)
+    st.session_state.phases = [with_id(phase) for phase in phase_sections(data)]
+    st.session_state.team_settings = team_settings(data)
+    st.session_state.screen = ESTIMATE
     st.session_state.estimate_requested = False
     st.rerun()
 
@@ -197,6 +281,12 @@ def show_phase(phase: dict) -> dict:
             ),
         },
     )
+    # Read-only: the model's assumptions for this phase's hours. Shown as plain text,
+    # because they come from the model.
+    if phase.get("assumptions"):
+        st.caption("Assumptions this phase depends on")
+        for assumption in phase["assumptions"]:
+            st.text(f"• {assumption}")
     return {"name": name, "rows": rows}
 
 
@@ -274,16 +364,35 @@ def show_price(price: dict) -> None:
     right.metric("Total", amount(price["total"]))
 
 
+def show_view(result: dict) -> None:
+    """The estimate in the format the user chose, above the editor. It is built from the
+    backend's reply, so it does not change when the editor's values do."""
+    fmt = result["output_format"]
+    data = result["estimation_output_data"]
+    if fmt == "narrative":
+        st.caption(f"Detail level: {DETAIL_LEVELS[result['detail_level']]}")
+        # The backend writes this text in Markdown, from the structured estimate
+        st.markdown(result["estimation"])
+        return
+    if fmt == "phases_table":
+        st.subheader("Phases", anchor=False)
+        rows = phases_table_rows(data)
+    else:
+        st.subheader("Line items", anchor=False)
+        rows = line_item_rows(data)
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
 def show_estimate_editor(data: dict) -> None:
     """Show the estimate as editable fields, with the download of the edited version."""
-    st.title("Proposed Estimation", anchor=False)
+    st.header("Editable estimate", anchor=False)
     st.caption(
         "Edit any cell. Add rows at the bottom of a table, or select rows to delete them."
     )
 
     # Each widget gets the same starting data on every run and returns it with the
     # user's changes. Passing the changes back as its input would reset the widget.
-    st.header("Phases and Tasks", anchor=False)
+    st.subheader("Phases and Tasks", anchor=False)
     phases = [show_phase(phase) for phase in st.session_state.phases]
     st.button(
         "Add phase",
@@ -294,10 +403,10 @@ def show_estimate_editor(data: dict) -> None:
     )
 
     # The totals depend on every input below, so their places are filled at the end
-    st.header("Team", anchor=False)
+    st.subheader("Team", anchor=False)
     team_hours = show_team(assigned_roles(phases))
 
-    st.header("Contingency", anchor=False)
+    st.subheader("Contingency", anchor=False)
     percent = st.number_input(
         "Percentage of the task hours",
         min_value=0.0,
@@ -310,7 +419,7 @@ def show_estimate_editor(data: dict) -> None:
     st.text(data["contingency"]["reason"])
     contingency_summary = st.empty()
 
-    st.header("Other Costs", anchor=False)
+    st.subheader("Other Costs", anchor=False)
     st.caption(
         "Licences, infrastructure and so on. Enter each cost's total for the project."
     )
@@ -334,7 +443,7 @@ def show_estimate_editor(data: dict) -> None:
         },
     )
 
-    st.header("Time", anchor=False)
+    st.subheader("Time", anchor=False)
     left, right = st.columns(2)
     min_weeks = left.number_input(
         "Minimum weeks",
@@ -394,7 +503,7 @@ def show_estimate_editor(data: dict) -> None:
             "dependencies, meetings and holidays."
         )
 
-    st.header("Price", anchor=False)
+    st.subheader("Price", anchor=False)
     if errors:
         # A price without the invalid rows would look complete
         st.error(
@@ -416,81 +525,98 @@ def show_estimate_editor(data: dict) -> None:
     )
 
 
-if st.session_state.context_ready:
-    placeholder = "The project context is ready. Reload the page to start over."
-elif st.session_state.session_id:
-    placeholder = "Answer the questions"
-else:
-    placeholder = "Paste a meeting transcript"
-
-# Read first, so the metadata button knows whether a call is about to start. The input
-# stays pinned to the bottom of the page.
-prompt = st.chat_input(placeholder, disabled=st.session_state.context_ready)
-
-# Drawn before any call, so both are up to date while the call runs
-if st.session_state.llm_history:
-    st.button(
-        "Hide metadata" if st.session_state.show_metadata else "Show metadata",
-        key="toggle_metadata",
-        icon=":material/analytics:",
-        on_click=toggle_metadata,
-        # A click reruns the script, which would interrupt the call that is running
-        disabled=bool(prompt) or st.session_state.estimate_requested,
+def show_home() -> None:
+    st.title("Software Estimator")
+    st.write(
+        "Describe a software project and get an estimate you can edit, price and "
+        "download as Markdown."
     )
-    if st.session_state.show_metadata:
-        with st.sidebar:
-            show_metadata_panel(st.session_state.llm_history)
+    st.button(
+        "New estimation",
+        type="primary",
+        icon=":material/add:",
+        on_click=start_new_estimation,
+    )
 
-for message in st.session_state.messages:
-    with st.chat_message(message["role"]):
-        if message.get("is_error"):
-            st.error(message["content"])
-        else:
-            st.markdown(message["content"])
 
-if st.session_state.context_ready:
-    if st.session_state.estimate is not None:
-        # No generate button once there is an estimate, so the edits cannot be replaced
-        show_estimate_editor(st.session_state.estimate)
-    else:
-        if st.session_state.estimate_error:
-            st.error(st.session_state.estimate_error)
-        st.button(
+def show_form() -> None:
+    st.title("Software Estimator")
+    st.button("Back", icon=":material/arrow_back:", on_click=go_home)
+    st.subheader("New estimation", anchor=False)
+    # Above the form: a widget inside a form only reaches the app on submit, and the
+    # detail level below depends on this choice
+    st.radio(
+        "Output format",
+        list(OUTPUT_FORMATS),
+        format_func=OUTPUT_FORMATS.get,
+        horizontal=True,
+        key="output_format",
+        help="How the estimate is shown above the editable table.",
+    )
+    with st.form("estimate_form"):
+        st.text_area(
+            "Project description",
+            key="description",
+            height=220,
+            max_chars=DESCRIPTION_MAX,
+            help=(
+                f"Between {DESCRIPTION_MIN} and {DESCRIPTION_MAX} characters. Describe "
+                "the scope, the stack, the integrations and any deadline."
+            ),
+        )
+        left, right = st.columns(2)
+        left.selectbox(
+            "Project type",
+            list(PROJECT_TYPES),
+            format_func=PROJECT_TYPES.get,
+            key="project_type",
+        )
+        if st.session_state.output_format == "narrative":
+            right.selectbox(
+                "Detail level",
+                list(DETAIL_LEVELS),
+                format_func=DETAIL_LEVELS.get,
+                key="detail_level",
+                help="How much the narrative says. The other formats always show all of it.",
+            )
+        st.form_submit_button(
             "Generate estimate",
             type="primary",
             on_click=request_estimate,
             disabled=st.session_state.estimate_requested,
         )
-        if st.session_state.estimate_requested:
-            generate_estimate()
+    if st.session_state.estimate_requested:
+        generate_estimate()
+    if st.session_state.estimate_error:
+        st.error(st.session_state.estimate_error)
 
-if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
 
-    stream = ChatStream(
-        API_BASE_URL, prompt, st.session_state.session_id, api_key=BACKEND_API_KEY
+def show_estimate_page() -> None:
+    result = st.session_state.result
+    history = st.session_state.llm_history
+    st.button(
+        "New estimation",
+        icon=":material/add:",
+        on_click=start_new_estimation,
+        help="Discards this estimate and your edits.",
     )
+    if history:
+        st.button(
+            "Hide metadata" if st.session_state.show_metadata else "Show metadata",
+            icon=":material/analytics:",
+            on_click=toggle_metadata,
+        )
+        if st.session_state.show_metadata:
+            with st.sidebar:
+                show_metadata_panel(history)
+    st.title("Proposed Estimation", anchor=False)
+    show_view(result)
+    show_estimate_editor(result["estimation_output_data"])
 
-    with st.chat_message("assistant"):
-        try:
-            reply = st.write_stream(stream)
-        except ChatClientError as exc:
-            # The backend saved nothing, so the same message can be sent again
-            error = str(exc)
-            if exc.code in ("session_not_found", "session_closed"):
-                st.session_state.session_id = None
-                error += " Paste the transcript again."
-            st.error(error)
-            st.session_state.messages.append(
-                {"role": "assistant", "content": error, "is_error": True}
-            )
-        else:
-            st.session_state.messages.append({"role": "assistant", "content": reply})
-            st.session_state.last_final = stream.final
-            record_metadata(REFINEMENT, stream.final)
-            st.session_state.session_id = stream.final["session_id"]
-            st.session_state.context_ready = stream.final["status"] == "context"
-    # Redraws the input with the placeholder for the new state
-    st.rerun()
+
+if st.session_state.screen == HOME:
+    show_home()
+elif st.session_state.screen == FORM:
+    show_form()
+else:
+    show_estimate_page()

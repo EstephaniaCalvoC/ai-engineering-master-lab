@@ -6,12 +6,17 @@ from pathlib import Path
 import pytest
 
 from estimate import (
+    DETAIL_LEVELS,
+    OUTPUT_FORMATS,
+    PROJECT_TYPES,
     ROLES,
     assigned_roles,
     build_estimate,
     empty_phase,
     format_hours,
+    line_item_rows,
     phase_sections,
+    phases_table_rows,
     team_settings,
     to_markdown,
 )
@@ -293,3 +298,54 @@ def test_markdown_marks_an_incomplete_price():
 )
 def test_format_hours(hours, text):
     assert format_hours(hours) == text
+
+
+def test_form_choices_match_the_backend_enums():
+    schema = Path(__file__).parents[2] / "backend/app/schemas/estimation.py"
+    if not schema.exists():
+        pytest.skip("the backend is not next to the frontend")
+    # Read, not imported, as for ROLES. The enums give the values the form sends.
+    wanted = {
+        "ProjectType": PROJECT_TYPES,
+        "DetailLevel": DETAIL_LEVELS,
+        "OutputFormat": OUTPUT_FORMATS,
+    }
+    found = {}
+    for node in ast.parse(schema.read_text()).body:
+        if isinstance(node, ast.ClassDef) and node.name in wanted:
+            found[node.name] = tuple(
+                stmt.value.value for stmt in node.body if isinstance(stmt, ast.Assign)
+            )
+    assert set(found) == set(wanted)
+    for name, choices in wanted.items():
+        assert found[name] == tuple(choices), name
+
+
+def test_phase_sections_keep_assumptions_and_default_to_none():
+    data = {
+        **DATA,
+        "phases": [
+            {**DATA["phases"][0], "assumptions": ["The API is documented"]},
+            DATA["phases"][1],
+        ],
+    }
+
+    sections = phase_sections(data)
+
+    assert sections[0]["assumptions"] == ["The API is documented"]
+    assert sections[1]["assumptions"] == []
+
+
+def test_phases_table_has_one_row_per_phase():
+    assert phases_table_rows(DATA) == [
+        {"Phase": "Backend", "Tasks": 2, "Hours": "24.5"},
+        {"Phase": "Quality", "Tasks": 1, "Hours": "10"},
+    ]
+
+
+def test_line_items_have_one_row_per_task():
+    assert line_item_rows(DATA) == [
+        {"Phase": "Backend", "Task": "API", "Role": DEV, "Hours": "16"},
+        {"Phase": "Backend", "Task": "Auth", "Role": DEV, "Hours": "8.5"},
+        {"Phase": "Quality", "Task": "Tests", "Role": QA, "Hours": "10"},
+    ]

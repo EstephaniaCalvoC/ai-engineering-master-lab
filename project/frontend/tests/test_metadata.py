@@ -2,13 +2,13 @@ import pytest
 
 from metadata import (
     ESTIMATION,
-    REFINEMENT,
     UNKNOWN,
     attempt_title,
     call_sections,
     format_cost,
     format_count,
     format_ms,
+    format_source,
     history_entry,
     markdown_table,
     step_entries,
@@ -20,25 +20,77 @@ def call(**values) -> dict:
     return {"provider": "openai", "model": "m", "outcome": "completed", **values}
 
 
+def reply(source: str = "llm", llm_calls: list | None = None, **fields) -> dict:
+    """A reply of the estimate endpoint, with the fields the panel reads."""
+    return {
+        "source": source,
+        "model": "m",
+        "provider": "p",
+        "system_prompt_version": "v1",
+        "llm_calls": [] if llm_calls is None else llm_calls,
+        **fields,
+    }
+
+
 @pytest.mark.parametrize(
     "response",
-    [{}, {"llm_calls": None}, {"llm_calls": []}, {"llm_calls": ["bad"]}],
+    [{}, {"source": None}, {"source": "fallback"}],
 )
-def test_reply_without_call_metadata_adds_no_entry(response):
-    assert history_entry(REFINEMENT, response) is None
+def test_reply_without_a_known_source_adds_no_entry(response):
+    assert history_entry(response) is None
 
 
-def test_entries_are_grouped_by_step_in_order():
+def test_cache_hit_is_recorded_with_no_calls():
+    entry = history_entry(reply(source="cache"))
+
+    assert entry == {
+        "step": ESTIMATION,
+        "source": "cache",
+        "model": "m",
+        "provider": "p",
+        "prompt_version": "v1",
+        "llm_calls": [],
+    }
+
+
+def test_llm_answer_keeps_its_calls():
+    entry = history_entry(reply(llm_calls=[call(latency_ms=1)]))
+
+    assert entry["source"] == "llm"
+    assert entry["llm_calls"] == [call(latency_ms=1)]
+
+
+@pytest.mark.parametrize(
+    ("llm_calls", "kept"),
+    [
+        (None, []),
+        ("bad", []),
+        ({"not": "a list"}, []),
+        (["bad", call(latency_ms=1)], [call(latency_ms=1)]),
+    ],
+)
+def test_calls_that_are_not_records_are_dropped(llm_calls, kept):
+    entry = history_entry(reply(llm_calls=llm_calls))
+
+    assert entry["llm_calls"] == kept
+
+
+def test_entries_keep_their_order_and_source():
     history = [
-        history_entry(REFINEMENT, {"llm_calls": [call(latency_ms=1)]}),
-        history_entry(ESTIMATION, {"llm_calls": [call(latency_ms=2)]}),
-        history_entry(REFINEMENT, {"llm_calls": [call(latency_ms=3)]}),
+        history_entry(reply(llm_calls=[call(latency_ms=1)])),
+        history_entry(reply(source="cache")),
+        history_entry(reply(llm_calls=[call(latency_ms=3)])),
     ]
 
-    refinement = step_entries(history, REFINEMENT)
+    estimations = step_entries(history, ESTIMATION)
 
-    assert [entry["llm_calls"][0]["latency_ms"] for entry in refinement] == [1, 3]
-    assert len(step_entries(history, ESTIMATION)) == 1
+    assert [entry["source"] for entry in estimations] == ["llm", "cache", "llm"]
+
+
+def test_format_source_labels_the_known_sources():
+    assert (format_source("llm"), format_source("cache")) == ("LLM", "Cache")
+    assert format_source(None) == UNKNOWN
+    assert format_source("fallback") == UNKNOWN
 
 
 def test_unknown_is_not_shown_as_zero():
@@ -74,6 +126,21 @@ def test_totals_cover_every_attempt_and_say_what_is_missing():
     assert rows["Output tokens"] == UNKNOWN
 
 
+def test_cache_hits_total_to_zero_not_unknown():
+    # A cache hit made no calls, so nothing is missing from the totals
+    rows = dict(totals([history_entry(reply(source="cache"))]))
+
+    assert rows == {
+        "LLM calls": "0",
+        "Time in LLM calls": "0 ms",
+        "Input tokens (not cached)": "0",
+        "Cache read tokens": "0",
+        "Cache write tokens": "0",
+        "Output tokens": "0",
+        "Cost (USD)": "$0.000000",
+    }
+
+
 def test_sections_show_errors_only_when_there_are_some():
     assert [title for title, _ in call_sections(call())] == [
         "Performance",
@@ -96,7 +163,7 @@ def test_attempt_title_marks_the_fallback():
 
 
 def test_table_keeps_short_values_on_one_line():
-    assert markdown_table([("Latency", "6.38 s")]).endswith("| 6.38\u00a0s |")
+    assert markdown_table([("Latency", "6.38 s")]).endswith("| 6.38 s |")
 
 
 def test_table_escapes_pipes():

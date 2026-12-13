@@ -1,0 +1,277 @@
+"""The Streamlit app, run with Streamlit's AppTest and a fake backend. No network."""
+
+import copy
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import api_client
+from api_client import ApiClientError
+
+APP = Path(__file__).parents[1] / "streamlit_app.py"
+API_KEY = "test-backend-key-" + "x" * 32
+DESCRIPTION = "A booking portal for six clinics with reminders by email and SMS."
+
+ESTIMATE_DATA = {
+    "phases": [
+        {
+            "name": "Design",
+            "tasks": [
+                {"name": "UI/UX design", "role": "Product designer", "hours": 40},
+            ],
+            "hours": 40,
+            "assumptions": ["The client provides the brand guide"],
+        },
+        {
+            "name": "Development",
+            "tasks": [
+                {"name": "Backend API", "role": "Backend developer", "hours": 60},
+                {"name": "Authentication", "role": "Backend developer", "hours": 20},
+            ],
+            "hours": 80,
+            "assumptions": [],
+        },
+    ],
+    "team": [
+        {"role": "Backend developer", "count": 2, "part_time": False},
+        {"role": "Product designer", "count": 1, "part_time": True},
+    ],
+    "duration": {"min_weeks": 6, "max_weeks": 8},
+    "contingency": {"percent": 10, "reason": "Unknown integrations"},
+}
+
+
+def make_reply(**fields) -> dict:
+    """A reply of POST /api/v1/estimate, as the frontend receives it."""
+    call = {
+        "provider": "anthropic",
+        "model": "claude-sonnet-5-5",
+        "outcome": "completed",
+        "latency_ms": 900,
+    }
+    return {
+        "estimation": "## Estimate\n\nThe project is estimated at **132 hours**.\n",
+        "estimation_output_data": copy.deepcopy(ESTIMATE_DATA),
+        "output_format": "narrative",
+        "detail_level": "detailed",
+        "source": "llm",
+        "model": "claude-sonnet-5-5",
+        "provider": "anthropic",
+        "system_prompt_version": "v1",
+        "fallback_used": False,
+        "llm_calls": [call],
+        **fields,
+    }
+
+
+@pytest.fixture
+def backend(monkeypatch):
+    """A fake backend. `reply` is returned, or `error` raised, for each call."""
+    monkeypatch.setenv("BACKEND_API_KEY", API_KEY)
+    monkeypatch.setenv("API_BASE_URL", "http://test")
+    fake = type("FakeBackend", (), {})()
+    fake.calls = []
+    fake.reply = make_reply()
+    fake.error = None
+
+    def create_estimate(base_url, **kwargs):
+        fake.calls.append(kwargs)
+        if fake.error is not None:
+            raise fake.error
+        reply = copy.deepcopy(fake.reply)
+        # As the backend does: the format comes from the request, and only the narrative
+        # keeps the level that was asked for
+        reply["output_format"] = kwargs["output_format"]
+        reply["detail_level"] = (
+            kwargs["detail_level"]
+            if kwargs["output_format"] == "narrative"
+            else "detailed"
+        )
+        return reply
+
+    monkeypatch.setattr(api_client, "create_estimate", create_estimate)
+    return fake
+
+
+def button(at: AppTest, label: str):
+    return next(b for b in at.button if b.label == label)
+
+
+def open_form(at: AppTest) -> None:
+    button(at, "New estimation").click().run()
+
+
+def submit(at: AppTest, description: str = DESCRIPTION, **fields) -> None:
+    """Fill in the form and submit it, as a user does."""
+    if "output_format" in fields:
+        at.radio(key="output_format").set_value(fields.pop("output_format"))
+        at.run()
+    for key, value in fields.items():
+        at.selectbox(key=key).set_value(value)
+    at.text_area(key="description").input(description)
+    button(at, "Generate estimate").click().run()
+
+
+def all_text(at: AppTest) -> list[str]:
+    return [element.value for element in at.markdown + at.caption + at.text]
+
+
+def test_home_leads_to_the_form(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    assert [b.label for b in at.button] == ["New estimation"]
+
+    open_form(at)
+
+    assert at.radio(key="output_format").value == "narrative"
+    assert len(at.text_area) == 1
+    assert not at.exception
+
+
+def test_detail_level_is_asked_only_for_the_narrative(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    assert at.selectbox(key="detail_level") is not None
+
+    at.radio(key="output_format").set_value("phases_table").run()
+
+    assert "detail_level" not in [s.key for s in at.selectbox]
+
+
+def test_short_description_is_not_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, description="Too short")
+
+    assert backend.calls == []
+    assert [e.value for e in at.error] == [
+        "The description must have at least 20 characters."
+    ]
+
+
+def test_form_values_are_sent_to_the_backend(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, output_format="line_items", project_type="mobile_app")
+
+    assert backend.calls == [
+        {
+            "description": DESCRIPTION,
+            "project_type": "mobile_app",
+            # Not asked for, so the default is sent: the backend ignores it here
+            "detail_level": "detailed",
+            "output_format": "line_items",
+            "api_key": API_KEY,
+        }
+    ]
+    assert not at.exception
+
+
+def test_backend_validation_error_is_shown_on_the_form(backend):
+    backend.error = ApiClientError(
+        "Request failed (422): String should have at most 2000 characters",
+        "string_too_long",
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert [e.value for e in at.error] == [
+        "Request failed (422): String should have at most 2000 characters"
+    ]
+    # Still on the form, so the user can correct the description
+    assert len(at.text_area) == 1
+
+
+def test_phases_table_shows_one_row_per_phase(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, output_format="phases_table")
+
+    # The view comes first on the page; the editor's own tables follow it
+    table = at.dataframe[0]
+    assert table.value.to_dict("records") == [
+        {"Phase": "Design", "Tasks": 1, "Hours": "40"},
+        {"Phase": "Development", "Tasks": 2, "Hours": "80"},
+    ]
+
+
+def test_line_items_show_one_row_per_task(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, output_format="line_items")
+
+    table = at.dataframe[0]
+    assert [row["Task"] for row in table.value.to_dict("records")] == [
+        "UI/UX design",
+        "Backend API",
+        "Authentication",
+    ]
+
+
+def test_narrative_shows_the_backend_text_and_its_level(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, output_format="narrative", detail_level="summary")
+
+    assert any("estimated at **132 hours**" in m.value for m in at.markdown)
+    assert "Detail level: Summary" in [c.value for c in at.caption]
+
+
+def test_phase_assumptions_are_shown_under_their_phase(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert "• The client provides the brand guide" in [t.value for t in at.text]
+
+
+def test_new_estimation_clears_the_previous_estimate(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    assert len(at.session_state["llm_history"]) == 1
+
+    button(at, "New estimation").click().run()
+
+    assert len(at.text_area) == 1
+    assert at.text_area(key="description").value == ""
+    assert at.session_state["result"] is None
+    assert at.session_state["phases"] == []
+    assert at.session_state["llm_history"] == []
+
+
+def test_cache_hit_is_shown_in_the_metadata_panel(backend):
+    backend.reply = make_reply(source="cache", llm_calls=[])
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+    button(at, "Show metadata").click().run()
+
+    sidebar = [element.value for element in at.sidebar.markdown]
+    assert any("| Source | Cache |" in text for text in sidebar)
+    assert "No LLM call: the estimate was served from the cache." in [
+        c.value for c in at.sidebar.caption
+    ]
+
+
+def test_missing_backend_key_stops_the_app(monkeypatch):
+    monkeypatch.setenv("BACKEND_API_KEY", "")
+
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    message = (
+        "BACKEND_API_KEY is missing or invalid. Set it to the backend's key and "
+        "restart the app."
+    )
+    assert [e.value for e in at.error] == [message]
+    assert not at.button

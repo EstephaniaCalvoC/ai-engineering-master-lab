@@ -29,12 +29,29 @@ ROLES = (
     "Project manager",
 )
 
+# The choices of the form, with their labels. The keys are the backend's enum values, and
+# a test checks them against the backend schema.
+PROJECT_TYPES = {
+    "mobile_app": "Mobile app",
+    "web_saas": "Web SaaS",
+    "internal_tool": "Internal tool",
+    "data_pipeline": "Data pipeline",
+}
+DETAIL_LEVELS = {"summary": "Summary", "medium": "Medium", "detailed": "Detailed"}
+OUTPUT_FORMATS = {
+    "phases_table": "Phases table",
+    "line_items": "Line items",
+    "narrative": "Narrative",
+}
+
 
 def phase_sections(data: dict) -> list[dict]:
-    """One section per phase, with its task rows, from estimation_output_data."""
+    """One section per phase, with its task rows and assumptions, from
+    estimation_output_data. The assumptions are read-only in the editor."""
     return [
         {
             "name": phase["name"],
+            "assumptions": list(phase.get("assumptions", [])),
             "rows": [
                 {
                     "task": task["name"],
@@ -45,6 +62,32 @@ def phase_sections(data: dict) -> list[dict]:
             ],
         }
         for phase in data["phases"]
+    ]
+
+
+def phases_table_rows(data: dict) -> list[dict]:
+    """One row per phase, for the phases-table view (D1)."""
+    return [
+        {
+            "Phase": phase["name"],
+            "Tasks": len(phase["tasks"]),
+            "Hours": format_hours(sum(task["hours"] for task in phase["tasks"])),
+        }
+        for phase in data["phases"]
+    ]
+
+
+def line_item_rows(data: dict) -> list[dict]:
+    """One row per task, for the line-items view (D1)."""
+    return [
+        {
+            "Phase": phase["name"],
+            "Task": task["name"],
+            "Role": task["role"],
+            "Hours": format_hours(task["hours"]),
+        }
+        for phase in data["phases"]
+        for task in phase["tasks"]
     ]
 
 

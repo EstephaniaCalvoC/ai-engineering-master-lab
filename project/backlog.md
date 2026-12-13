@@ -79,11 +79,11 @@ New work: the current code has only the provider's prompt cache, which is a diff
 
 ### Frontend
 
-- [ ] **S4-013-F** Add a home page with a "New estimation" button that leads to the form. The button also clears the previous estimate and editor state.
-- [ ] **S4-014-F** Replace the chat with the project form: description, project type and detail level inside an `st.form`. Put the output format selector **above** the form, because widgets inside a form don't rerun the app, and show the detail level only for `narrative` (D11). Send those fields to `POST /api/v1/estimate`, with a spinner, and show validation and backend errors.
-- [ ] **S4-015-F** Render the response in the existing editable estimate (pricing and Markdown download stay). Show each phase's assumptions (D2). Use the response's `output_format` to choose the view: phases table, line items or narrative, shown above the editor (D1).
-- [ ] **S4-016-F** Update the side panel: one estimation step, with source, prompt version, model and provider. A cache hit must appear too: `history_entry` currently drops replies with no `llm_calls`.
-- [ ] **S4-017-F** Update `api_client.py` and `metadata.py`, and remove the SSE and chat code and its tests.
+- [x] **S4-013-F** Add a home page with a "New estimation" button that leads to the form. The button also clears the previous estimate and editor state.
+- [x] **S4-014-F** Replace the chat with the project form: description, project type and detail level inside an `st.form`. Put the output format selector **above** the form, because widgets inside a form don't rerun the app, and show the detail level only for `narrative` (D11). Send those fields to `POST /api/v1/estimate`, with a spinner, and show validation and backend errors.
+- [x] **S4-015-F** Render the response in the existing editable estimate (pricing and Markdown download stay). Show each phase's assumptions (D2). Use the response's `output_format` to choose the view: phases table, line items or narrative, shown above the editor (D1).
+- [x] **S4-016-F** Update the side panel: one estimation step, with source, prompt version, model and provider. A cache hit must appear too: `history_entry` currently drops replies with no `llm_calls`.
+- [x] **S4-017-F** Update `api_client.py` and `metadata.py`, and remove the SSE and chat code and its tests.
 
 ### Tests
 
@@ -93,7 +93,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
   - the assumptions instruction is present for `detailed` and absent for `summary`.
 
   Also test the three narrative levels, and that `detail_level` is forced to `detailed` for the other formats (D11).
-- [ ] **S4-019-B** Tests with a fake Redis and a fake LLM: miss then hit (one LLM call), a different keyed field or prompt version misses, a different `output_format` or `detail_level` hits and returns the requested view, errors and invalid replies are not cached, a fallback response is cached (D8), Redis down still answers, and the logs report the source. Update the endpoint, schema and frontend tests for the new contract.
+- [x] **S4-019-B** Tests with a fake Redis and a fake LLM: miss then hit (one LLM call), a different keyed field or prompt version misses, a different `output_format` or `detail_level` hits and returns the requested view, errors and invalid replies are not cached, a fallback response is cached (D8), Redis down still answers, and the logs report the source. Update the endpoint, schema and frontend tests for the new contract.
 
 ### Infrastructure and docs
 
