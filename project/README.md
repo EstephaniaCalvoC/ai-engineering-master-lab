@@ -10,7 +10,8 @@ Describe a software project in a form and get an estimate you can edit, price in
 
 ## Session 04 Demo
 
-https://github.com/user-attachments/assets/8d081f78-afa3-44db-b1ae-30f39972aeb5
+https://github.com/user-attachments/assets/4af6ec7d-8a7a-4aee-a48f-2473dd6a8a0d
+
 
 ## Run with Docker Compose (dry run)
 
