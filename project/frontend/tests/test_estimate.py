@@ -17,6 +17,8 @@ from estimate import (
     line_item_rows,
     phase_sections,
     phases_table_rows,
+    quote_markdown,
+    request_tags,
     team_settings,
     to_markdown,
 )
@@ -349,3 +351,36 @@ def test_line_items_have_one_row_per_task():
         {"Phase": "Backend", "Task": "Auth", "Role": DEV, "Hours": "8.5"},
         {"Phase": "Quality", "Task": "Tests", "Role": QA, "Hours": "10"},
     ]
+
+
+def test_request_tags_list_the_detail_level_only_for_the_narrative():
+    narrative = {
+        "project_type": "web_saas",
+        "output_format": "narrative",
+        "detail_level": "medium",
+    }
+    table = {**narrative, "output_format": "phases_table"}
+
+    assert request_tags(narrative) == [
+        "Project type: Web SaaS",
+        "Output format: Narrative",
+        "Detail level: Medium",
+    ]
+    assert request_tags(table) == [
+        "Project type: Web SaaS",
+        "Output format: Phases table",
+    ]
+
+
+def test_quote_markdown_quotes_every_line_and_escapes_punctuation():
+    text = "# Scope\n\nA *portal* for [clinics]: 6 sites.\n<b>x</b> $5"
+
+    assert quote_markdown(text) == (
+        "> \\# Scope\n>\n"
+        "> A \\*portal\\* for \\[clinics\\]\\: 6 sites\\.\n"
+        "> \\<b\\>x\\<\\/b\\> \\$5"
+    )
+
+
+def test_quote_markdown_keeps_letters_and_spaces_as_typed():
+    assert quote_markdown("Hello world 2026") == "> Hello world 2026"

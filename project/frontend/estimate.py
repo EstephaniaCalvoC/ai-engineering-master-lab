@@ -5,6 +5,7 @@ import.
 """
 
 import math
+import re
 
 from pricing import (
     format_usd,
@@ -43,6 +44,25 @@ OUTPUT_FORMATS = {
     "line_items": "Line items",
     "narrative": "Narrative",
 }
+
+
+def request_tags(request: dict) -> list[str]:
+    """The labels of the form's choices, as shown on the estimate page. The detail level
+    is listed only for the narrative, the one format that uses it."""
+    tags = [
+        f"Project type: {PROJECT_TYPES[request['project_type']]}",
+        f"Output format: {OUTPUT_FORMATS[request['output_format']]}",
+    ]
+    if request["output_format"] == "narrative":
+        tags.append(f"Detail level: {DETAIL_LEVELS[request['detail_level']]}")
+    return tags
+
+
+def quote_markdown(text: str) -> str:
+    """The text as a Markdown block quote. Every ASCII punctuation character is escaped
+    first, so the text shows as typed and cannot add formatting, links or HTML."""
+    escaped = re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
+    return "\n".join(f"> {line}" if line else ">" for line in escaped.splitlines())
 
 
 def phase_sections(data: dict) -> list[dict]:

@@ -8,6 +8,7 @@ from streamlit.testing.v1 import AppTest
 
 import api_client
 from api_client import ApiClientError
+from estimate import quote_markdown
 
 APP = Path(__file__).parents[1] / "streamlit_app.py"
 API_KEY = "test-backend-key-" + "x" * 32
@@ -382,3 +383,47 @@ def test_new_estimation_from_the_editor_discards_the_edits(backend):
 
     assert phase_name_inputs(at) == ["Design", "Development"]
     assert at.session_state["draft"]["phases"][0]["name"] == "Design"
+
+
+def test_estimate_page_shows_the_submitted_answers(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(
+        at,
+        output_format="narrative",
+        project_type="internal_tool",
+        detail_level="summary",
+    )
+
+    markdown = [m.value for m in at.markdown]
+    assert any("Project type: Internal tool" in m for m in markdown)
+    assert any("Output format: Narrative" in m for m in markdown)
+    assert any("Detail level: Summary" in m for m in markdown)
+    assert quote_markdown(DESCRIPTION) in markdown
+    assert not at.exception
+
+
+def test_detail_level_is_not_shown_for_other_formats(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, output_format="line_items", project_type="mobile_app")
+
+    markdown = " ".join(m.value for m in at.markdown)
+    assert "Project type: Mobile app" in markdown
+    assert "Output format: Line items" in markdown
+    assert "Detail level" not in markdown
+
+
+def test_description_is_shown_as_typed_in_a_quote(backend):
+    description = (
+        "Clinic portal with *reminders* for 6 sites, see [docs] for $ amounts."
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, description=description)
+
+    assert any(m.value.startswith("> ") and "reminders" in m.value for m in at.markdown)
+    assert not any("<em>" in m.value for m in at.markdown)

@@ -8,7 +8,7 @@ A Streamlit app for the software estimator: describe a project, get an estimate 
 
 - **Home:** a **New estimation** button opens the form.
 - **Form:** the output format is chosen above the form: phases table, line items or narrative. Inside the form are the project description (20 to 2000 characters), the project type, and, for the narrative only, the detail level. **Generate estimate** sends them to `POST /api/v1/estimate`. A description that is too short is not sent. Errors from the backend, such as a validation error or a rejected key, are shown on the form, which stays open so you can correct it. **Back** returns to the home page.
-- **Estimate:** the view for the chosen format:
+- **Estimate:** the page starts with the answers you sent: a tag each for the project type and the output format, the detail level too for the narrative, and the description as a quote. Then the view for the chosen format:
   - **Phases table:** one row per phase, with its number of tasks and its hours.
   - **Line items:** one row per task, with its phase, role and hours.
   - **Narrative:** the backend's text, at the detail level you chose.

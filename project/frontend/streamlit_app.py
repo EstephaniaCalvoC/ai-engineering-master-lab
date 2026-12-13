@@ -24,6 +24,8 @@ from estimate import (
     line_item_rows,
     phase_sections,
     phases_table_rows,
+    quote_markdown,
+    request_tags,
     team_settings,
     to_markdown,
 )
@@ -62,6 +64,7 @@ EDIT = "edit"
 # include the id of each phase.
 ESTIMATE_STATE_KEYS = (
     "result",
+    "submitted_request",
     "draft",
     "phases",
     "costs",
@@ -94,6 +97,9 @@ st.session_state.setdefault("output_format", DEFAULT_OUTPUT_FORMAT)
 st.session_state.setdefault("detail_level", DEFAULT_DETAIL_LEVEL)
 # The backend's reply to the last estimate: the structured estimate and its metadata
 st.session_state.setdefault("result", None)
+# The form's answers as they were sent with that estimate. The form is not shown on the
+# estimate page, so Streamlit forgets its widgets.
+st.session_state.setdefault("submitted_request", None)
 # The editor's values as they were after its last run. Streamlit forgets the editor's
 # widgets while the estimate page is shown, so the next visit starts from these.
 st.session_state.setdefault("draft", None)
@@ -255,6 +261,12 @@ def generate_estimate() -> None:
     data = result["estimation_output_data"]
     st.session_state.result = result
     record_metadata(result)
+    st.session_state.submitted_request = {
+        "description": description,
+        "project_type": st.session_state.project_type,
+        "output_format": st.session_state.output_format,
+        "detail_level": st.session_state.detail_level,
+    }
     st.session_state.draft = initial_draft(data)
     st.session_state.team_settings = team_settings(data)
     st.session_state.screen = ESTIMATE
@@ -648,9 +660,16 @@ def show_actions() -> None:
                 show_metadata_panel(history)
 
 
+def show_request(request: dict) -> None:
+    """The form's answers: a tag for each choice, and the description as a quote."""
+    st.markdown(" ".join(f":gray-badge[{tag}]" for tag in request_tags(request)))
+    st.markdown(quote_markdown(request["description"]))
+
+
 def show_estimate_page() -> None:
     show_actions()
     st.title("Proposed Estimation", anchor=False)
+    show_request(st.session_state.submitted_request)
     show_view(st.session_state.result)
     st.button(
         "Edit full estimation",
