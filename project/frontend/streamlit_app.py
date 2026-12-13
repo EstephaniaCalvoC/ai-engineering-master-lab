@@ -1,4 +1,5 @@
-"""Home page, a form for the project, and the estimate as an editable table."""
+"""Home page, a form for the project, the estimate, and its editable version on a page of
+its own."""
 
 import os
 from pathlib import Path
@@ -54,13 +55,16 @@ DEFAULT_DETAIL_LEVEL = "detailed"
 HOME = "home"
 FORM = "form"
 ESTIMATE = "estimate"
+EDIT = "edit"
 
 # Everything that belongs to one estimate. "New estimation" removes all of it, so the next
 # estimate starts clean. The widget keys are removed by prefix, because the editor's keys
 # include the id of each phase.
 ESTIMATE_STATE_KEYS = (
     "result",
+    "draft",
     "phases",
+    "costs",
     "team_settings",
     "llm_history",
     "show_metadata",
@@ -90,7 +94,11 @@ st.session_state.setdefault("output_format", DEFAULT_OUTPUT_FORMAT)
 st.session_state.setdefault("detail_level", DEFAULT_DETAIL_LEVEL)
 # The backend's reply to the last estimate: the structured estimate and its metadata
 st.session_state.setdefault("result", None)
-# The editor's starting phases: the estimate's, then the ones the user adds
+# The editor's values as they were after its last run. Streamlit forgets the editor's
+# widgets while the estimate page is shown, so the next visit starts from these.
+st.session_state.setdefault("draft", None)
+# The phases the editor is showing. They stay the same during one visit to the editor,
+# because a table resets when its data changes.
 st.session_state.setdefault("phases", [])
 # The rate, people and part-time of each role. Kept apart from the widgets, because
 # Streamlit forgets a widget's value when it is not drawn, as when a role has no tasks.
@@ -188,6 +196,38 @@ def with_id(phase: dict) -> dict:
     return {**phase, "id": uuid4().hex}
 
 
+def empty_costs() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "description": pd.Series(dtype="str"),
+            "amount": pd.Series(dtype="float"),
+        }
+    )
+
+
+def initial_draft(data: dict) -> dict:
+    """The editor's starting values, from the backend's estimate."""
+    return {
+        "phases": [with_id(phase) for phase in phase_sections(data)],
+        "costs": empty_costs(),
+        "contingency_percent": float(data["contingency"]["percent"]),
+        "min_weeks": data["duration"]["min_weeks"],
+        "max_weeks": data["duration"]["max_weeks"],
+    }
+
+
+def start_editing() -> None:
+    # Runs before the rerun. The editor's widgets start from the draft, which holds what
+    # the user last had in them.
+    draft = st.session_state.draft
+    st.session_state.phases = [dict(phase) for phase in draft["phases"]]
+    st.session_state.costs = draft["costs"]
+    st.session_state.contingency_percent = draft["contingency_percent"]
+    st.session_state.min_weeks = draft["min_weeks"]
+    st.session_state.max_weeks = draft["max_weeks"]
+    st.session_state.screen = EDIT
+
+
 def generate_estimate() -> None:
     """Send the form to the backend. On success, open the estimate; on failure, show why."""
     description = st.session_state.description
@@ -215,7 +255,7 @@ def generate_estimate() -> None:
     data = result["estimation_output_data"]
     st.session_state.result = result
     record_metadata(result)
-    st.session_state.phases = [with_id(phase) for phase in phase_sections(data)]
+    st.session_state.draft = initial_draft(data)
     st.session_state.team_settings = team_settings(data)
     st.session_state.screen = ESTIMATE
     st.session_state.estimate_requested = False
@@ -385,9 +425,9 @@ def show_view(result: dict) -> None:
 
 def show_estimate_editor(data: dict) -> None:
     """Show the estimate as editable fields, with the download of the edited version."""
-    st.header("Editable estimate", anchor=False)
     st.caption(
-        "Edit any cell. Add rows at the bottom of a table, or select rows to delete them."
+        "Edit any cell. Add rows at the bottom of a table, or select rows to delete them. "
+        "Your edits are kept when you go back to the estimate."
     )
 
     # Each widget gets the same starting data on every run and returns it with the
@@ -407,12 +447,12 @@ def show_estimate_editor(data: dict) -> None:
     team_hours = show_team(assigned_roles(phases))
 
     st.subheader("Contingency", anchor=False)
+    # The starting values are in session state (see start_editing), not in value=
     percent = st.number_input(
         "Percentage of the task hours",
         min_value=0.0,
         max_value=100.0,
         step=1.0,
-        value=float(data["contingency"]["percent"]),
         key="contingency_percent",
     )
     # As plain text: it comes from the model
@@ -424,12 +464,7 @@ def show_estimate_editor(data: dict) -> None:
         "Licences, infrastructure and so on. Enter each cost's total for the project."
     )
     costs = st.data_editor(
-        pd.DataFrame(
-            {
-                "description": pd.Series(dtype="str"),
-                "amount": pd.Series(dtype="float"),
-            }
-        ),
+        st.session_state.costs,
         key="cost_editor",
         num_rows="dynamic",
         width="stretch",
@@ -445,19 +480,9 @@ def show_estimate_editor(data: dict) -> None:
 
     st.subheader("Time", anchor=False)
     left, right = st.columns(2)
-    min_weeks = left.number_input(
-        "Minimum weeks",
-        min_value=1,
-        step=1,
-        value=data["duration"]["min_weeks"],
-        key="min_weeks",
-    )
+    min_weeks = left.number_input("Minimum weeks", min_value=1, step=1, key="min_weeks")
     max_weeks = right.number_input(
-        "Maximum weeks",
-        min_value=1,
-        step=1,
-        value=data["duration"]["max_weeks"],
-        key="max_weeks",
+        "Maximum weeks", min_value=1, step=1, key="max_weeks"
     )
     st.caption(
         "The weeks are the model's suggestion for its team. They don't change when you "
@@ -523,6 +548,18 @@ def show_estimate_editor(data: dict) -> None:
         # A rerun is not needed to download
         on_click="ignore",
     )
+
+    # Saved now, because the widgets above are forgotten once the estimate page is shown
+    st.session_state.draft = {
+        "phases": [
+            {**phase, **shown}
+            for phase, shown in zip(st.session_state.phases, phases, strict=True)
+        ],
+        "costs": costs,
+        "contingency_percent": percent,
+        "min_weeks": min_weeks,
+        "max_weeks": max_weeks,
+    }
 
 
 def show_home() -> None:
@@ -591,15 +628,15 @@ def show_form() -> None:
         st.error(st.session_state.estimate_error)
 
 
-def show_estimate_page() -> None:
-    result = st.session_state.result
-    history = st.session_state.llm_history
+def show_actions() -> None:
+    """The buttons above an estimate, on its page and on the editable page."""
     st.button(
         "New estimation",
         icon=":material/add:",
         on_click=start_new_estimation,
         help="Discards this estimate and your edits.",
     )
+    history = st.session_state.llm_history
     if history:
         st.button(
             "Hide metadata" if st.session_state.show_metadata else "Show metadata",
@@ -609,14 +646,40 @@ def show_estimate_page() -> None:
         if st.session_state.show_metadata:
             with st.sidebar:
                 show_metadata_panel(history)
+
+
+def show_estimate_page() -> None:
+    show_actions()
     st.title("Proposed Estimation", anchor=False)
-    show_view(result)
-    show_estimate_editor(result["estimation_output_data"])
+    show_view(st.session_state.result)
+    st.button(
+        "Edit full estimation",
+        icon=":material/edit:",
+        type="primary",
+        on_click=start_editing,
+        help="Opens the editable estimate. Your edits are kept until you start a new one.",
+    )
+
+
+def show_edit_page() -> None:
+    # The Back button sits at the top, but it is drawn after the editor. Its click is read
+    # in the same run as the editor's values, so the last edits are saved before the page
+    # changes.
+    back = st.container()
+    show_actions()
+    st.title("Editable Estimation", anchor=False)
+    show_estimate_editor(st.session_state.result["estimation_output_data"])
+    with back:
+        if st.button("Back to estimate", icon=":material/arrow_back:"):
+            st.session_state.screen = ESTIMATE
+            st.rerun()
 
 
 if st.session_state.screen == HOME:
     show_home()
 elif st.session_state.screen == FORM:
     show_form()
-else:
+elif st.session_state.screen == ESTIMATE:
     show_estimate_page()
+else:
+    show_edit_page()

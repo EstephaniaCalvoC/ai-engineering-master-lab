@@ -8,13 +8,13 @@ A Streamlit app for the software estimator: describe a project, get an estimate 
 
 - **Home:** a **New estimation** button opens the form.
 - **Form:** the output format is chosen above the form: phases table, line items or narrative. Inside the form are the project description (20 to 2000 characters), the project type, and, for the narrative only, the detail level. **Generate estimate** sends them to `POST /api/v1/estimate`. A description that is too short is not sent. Errors from the backend, such as a validation error or a rejected key, are shown on the form, which stays open so you can correct it. **Back** returns to the home page.
-- **Estimate:** above the editor, the view for the chosen format:
+- **Estimate:** the view for the chosen format:
   - **Phases table:** one row per phase, with its number of tasks and its hours.
   - **Line items:** one row per task, with its phase, role and hours.
   - **Narrative:** the backend's text, at the detail level you chose.
 
-  These views come from the backend's reply and do not change when you edit below.
-- **Editable estimate:** the same structure as before, with the model's assumptions for each phase listed under it. The assumptions are read-only.
+  This view comes from the backend's reply and does not change. **Edit full estimation** opens the editable estimate on a page of its own.
+- **Editable estimate:** the same structure as before, with the model's assumptions for each phase listed under it. The assumptions are read-only. **Back to estimate** returns to the view. Your edits are kept when you go back and forth, until you start a new estimation.
   - **Phases and Tasks:** a heading, name field and table of tasks (task, role, hours) for each phase. Roles come from a fixed list. **Add phase** adds a phase with one empty row, and the trash icon next to a phase heading deletes that phase and its tasks after you confirm. A new phase with no name and no tasks is left out.
   - **Team:** one line for each role assigned to a task, with its hours, hourly rate in USD, number of people, and full-time or part-time. People and time start as the model proposed them. A role you add starts as one full-time person with no rate. A role's settings return if you use it again. People and time don't change the price.
   - **Contingency:** the buffer as a percentage of the task hours, with the model's reason.
@@ -23,13 +23,13 @@ A Streamlit app for the software estimator: describe a project, get an estimate 
   - **Price:** labor (hours × rate), contingency (that percentage of labor), other costs and total. While a role has no rate, labor, contingency and total show as incomplete. A missing rate is never counted as 0.
 
   You set every price. The model suggests none, and your rates and costs are never sent to the backend.
-- **New estimation** on the estimate page discards the estimate and every edit, without asking first. The output format you chose stays selected.
-- **Show metadata** opens a sidebar with the **Estimation step**: its totals, then one section per estimate with its source (`LLM`, or `Cache` when the backend served it from its cache), prompt version, model, provider and LLM calls.
+- **New estimation**, on either page, discards the estimate and every edit, without asking first. The output format you chose stays selected.
+- **Show metadata**, on either page, opens a sidebar with the **Estimation step**: its totals, then one section per estimate with its source (`LLM`, or `Cache` when the backend served it from its cache), prompt version, model, provider and LLM calls.
   - A cache hit makes no LLM call, so its section says so and its totals are zero.
   - `—` means unknown, not zero. A total that leaves out unknown values says how many, such as `(+ 1 unknown)`. The mock has no prices, so a dry run shows no cost.
   - Estimates that fail completely are not listed, so the totals can be lower than what you are billed. The backend logs and traces have every call.
   - The button is disabled while a call runs, because clicking it would interrupt the call. On desktop it is the only way to show or hide the sidebar.
-- **Download .md** saves the edited estimate, in the same sections as the editor. It does not include the narrative or the assumptions. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
+- **Download .md**, on the editable estimate, saves the edited estimate, in the same sections as the editor. It does not include the narrative or the assumptions. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
 - Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first. Nothing is saved on the backend.
 
 ## Run

@@ -102,6 +102,14 @@ def open_form(at: AppTest) -> None:
     button(at, "New estimation").click().run()
 
 
+def open_editor(at: AppTest) -> None:
+    button(at, "Edit full estimation").click().run()
+
+
+def phase_name_inputs(at: AppTest) -> list[str]:
+    return [t.value for t in at.text_input if t.key and t.key.startswith("phase_name_")]
+
+
 def submit(at: AppTest, description: str = DESCRIPTION, **fields) -> None:
     """Fill in the form and submit it, as a user does."""
     if "output_format" in fields:
@@ -230,6 +238,7 @@ def test_phase_assumptions_are_shown_under_their_phase(backend):
     open_form(at)
 
     submit(at)
+    open_editor(at)
 
     assert "• The client provides the brand guide" in [t.value for t in at.text]
 
@@ -275,3 +284,101 @@ def test_missing_backend_key_stops_the_app(monkeypatch):
     )
     assert [e.value for e in at.error] == [message]
     assert not at.button
+
+
+def test_estimate_page_shows_the_view_and_the_edit_button_only(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert "Edit full estimation" in [b.label for b in at.button]
+    assert phase_name_inputs(at) == []
+    assert not at.download_button
+    assert not at.data_editor
+    assert not at.exception
+
+
+def test_edit_page_shows_the_full_editable_estimate(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    open_editor(at)
+
+    assert at.title[0].value == "Editable Estimation"
+    assert phase_name_inputs(at) == ["Design", "Development"]
+    assert [b.label for b in at.button if b.label == "Back to estimate"]
+    assert [b.label for b in at.download_button] == ["Download .md"]
+    assert not at.exception
+
+
+def test_back_returns_to_the_estimate_view(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    open_editor(at)
+
+    button(at, "Back to estimate").click().run()
+
+    assert at.title[0].value == "Proposed Estimation"
+    assert any("estimated at **132 hours**" in m.value for m in at.markdown)
+    assert phase_name_inputs(at) == []
+    assert not at.exception
+
+
+def test_edits_are_kept_when_going_back_and_forth(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    open_editor(at)
+    design_id = at.session_state["phases"][0]["id"]
+    at.text_input(key=f"phase_name_{design_id}").input("Discovery").run()
+    at.number_input(key="contingency_percent").set_value(15.0).run()
+    at.number_input(key="min_weeks").set_value(4).run()
+    at.session_state["cost_editor"] = {
+        "edited_rows": {},
+        "added_rows": [{"description": "Hosting", "amount": 1200.0}],
+        "deleted_rows": [],
+    }
+    at.run()
+
+    button(at, "Back to estimate").click().run()
+    open_editor(at)
+
+    assert phase_name_inputs(at) == ["Discovery", "Development"]
+    assert at.number_input(key="contingency_percent").value == 15.0
+    assert at.number_input(key="min_weeks").value == 4
+    assert at.number_input(key="max_weeks").value == 8
+    costs = at.data_editor(key="cost_editor").value
+    assert costs.to_dict("records") == [{"description": "Hosting", "amount": 1200.0}]
+    assert not at.exception
+
+
+def test_edit_button_starts_from_the_estimate_when_nothing_was_changed(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    open_editor(at)
+    button(at, "Back to estimate").click().run()
+    open_editor(at)
+
+    assert phase_name_inputs(at) == ["Design", "Development"]
+    assert at.number_input(key="contingency_percent").value == 10.0
+
+
+def test_new_estimation_from_the_editor_discards_the_edits(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    open_editor(at)
+    design_id = at.session_state["phases"][0]["id"]
+    at.text_input(key=f"phase_name_{design_id}").input("Discovery").run()
+
+    button(at, "New estimation").click().run()
+    submit(at)
+    open_editor(at)
+
+    assert phase_name_inputs(at) == ["Design", "Development"]
+    assert at.session_state["draft"]["phases"][0]["name"] == "Design"
