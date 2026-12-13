@@ -87,7 +87,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
 
 ### Tests
 
-- [ ] **S4-018-B** `tests/prompts/test_estimation_v1.py`, no network, at least:
+- [x] **S4-018-B** `tests/prompts/test_estimation_v1.py`, no network, at least:
   - the description appears inside `<project_description>`;
   - the rendered prompt is the same for every `output_format` (D1);
   - the assumptions instruction is present for `detailed` and absent for `summary`.

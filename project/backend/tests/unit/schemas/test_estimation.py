@@ -12,10 +12,14 @@ from app.prompts.loader import (
 )
 from app.schemas.estimation import (
     Contingency,
+    DetailLevel,
     DurationRange,
     EstimationOutputData,
     EstimationRequest,
+    EstimationResponse,
+    OutputFormat,
     Phase,
+    ProjectType,
     Role,
     Task,
     TeamMember,
@@ -150,3 +154,66 @@ def test_active_prompt_examples_follow_the_output_contract():
             weekly = member.count * (20 if member.part_time else 40)
             needed = hours * (1 + estimate.contingency.percent / 100) / weekly
             assert needed <= estimate.duration.max_weeks, member.role
+
+
+def test_request_and_response_enum_values_are_the_contract():
+    # The frontend and the Postman collection send and read these exact strings
+    assert [e.value for e in ProjectType] == [
+        "mobile_app",
+        "web_saas",
+        "internal_tool",
+        "data_pipeline",
+    ]
+    assert [e.value for e in DetailLevel] == ["summary", "medium", "detailed"]
+    assert [e.value for e in OutputFormat] == [
+        "phases_table",
+        "line_items",
+        "narrative",
+    ]
+
+
+@pytest.mark.parametrize("length", [20, 2000])
+def test_description_accepts_the_length_limits(length):
+    request = EstimationRequest(**estimate_body("A" * length))
+
+    assert len(request.description) == length
+
+
+@pytest.mark.parametrize("length", [0, 19, 2001])
+def test_description_rejects_lengths_outside_the_limits(length):
+    with pytest.raises(ValidationError):
+        EstimationRequest(**estimate_body("A" * length))
+
+
+def test_request_has_no_transcription_field():
+    # The old contract is gone: the description replaces it (D4)
+    assert set(EstimationRequest.model_fields) == {
+        "description",
+        "project_type",
+        "detail_level",
+        "output_format",
+    }
+
+
+def test_response_source_is_llm_or_cache():
+    fields = {
+        "estimation": "## Estimate\n",
+        "estimation_output_data": sample_estimate(),
+        "output_format": "narrative",
+        "detail_level": "detailed",
+        "model": "m",
+        "provider": "p",
+        "system_prompt_version": ACTIVE_PROMPT_VERSION,
+    }
+
+    assert EstimationResponse(source="cache", **fields).source == "cache"
+    with pytest.raises(ValidationError, match="source"):
+        EstimationResponse(source="fallback", **fields)
+
+
+def test_phase_assumptions_default_to_an_empty_list():
+    phase = Phase(
+        name="Design", tasks=[Task(name="UI", role="Product designer", hours=8)]
+    )
+
+    assert phase.assumptions == []

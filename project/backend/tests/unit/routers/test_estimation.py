@@ -1,12 +1,51 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.schemas.estimation import DetailLevel
+from app.services.estimate_cache import EstimateCache
 from app.services.llm import (
     LLMInvalidResponse,
     LLMRateLimited,
     LLMUnavailable,
 )
-from tests.helpers.llm import estimate_body, sample_estimate
+from app.services.narrative import render_estimation
+from tests.helpers.cache import FakeStore
+from tests.helpers.llm import FakeAdapter, estimate_body, sample_estimate
+
+
+def test_second_identical_request_is_served_from_the_cache_over_http(
+    main_llm, auth_headers, monkeypatch
+):
+    import app.services.estimation as service
+    from app.main import app
+
+    fake = FakeAdapter(reply=sample_estimate())
+    monkeypatch.setattr(service, "cache", EstimateCache(FakeStore(), ttl_seconds=3600))
+    monkeypatch.setattr(service, "fallback_llm", None)
+    monkeypatch.setattr(service, "llm", fake)
+    client = TestClient(app, headers=auth_headers)
+
+    first = client.post(
+        "/api/v1/estimate",
+        json=estimate_body(output_format="line_items", detail_level="summary"),
+    )
+    # Same description and project type, but another format and level: still a hit
+    second = client.post(
+        "/api/v1/estimate",
+        json=estimate_body(output_format="narrative", detail_level="medium"),
+    )
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["source"] == "llm"
+    body = second.json()
+    assert body["source"] == "cache"
+    assert body["llm_calls"] == []
+    assert body["output_format"] == "narrative"
+    assert body["detail_level"] == "medium"
+    assert body["estimation"] == render_estimation(
+        sample_estimate(), DetailLevel.MEDIUM
+    )
+    assert len(fake.calls) == 1
 
 
 def test_estimate_endpoint_returns_estimation_and_structured_estimate(

@@ -2,12 +2,13 @@ import asyncio
 
 import pytest
 
+from app.prompts.loader import ACTIVE_PROMPT_VERSION, render_estimation_prompt
 from app.schemas.estimation import (
     DetailLevel,
     EstimationRequest,
     OutputFormat,
 )
-from app.services.estimate_cache import EstimateCache
+from app.services.estimate_cache import CachedEstimate, EstimateCache, cache_key
 from app.services.llm import LLMInvalidResponse, LLMRateLimited, LLMUnavailable
 from app.services.narrative import render_estimation
 from tests.helpers.cache import FakeStore
@@ -130,6 +131,52 @@ def test_keyed_field_change_misses_the_cache(
 
     assert result["source"] == "llm"
     assert len(fake.calls) == 2
+
+
+def test_entry_from_another_prompt_version_is_a_miss(
+    estimation_service, store, monkeypatch
+):
+    # An answer stored under an older prompt version must not be served for the active one
+    old_entry = CachedEstimate(
+        estimation_output_data=sample_estimate(), model="old-model", provider="old"
+    )
+    store.data[cache_key(make_request(), "v0")] = old_entry.model_dump_json().encode()
+    fake = FakeAdapter(reply=sample_estimate())
+    monkeypatch.setattr(estimation_service, "llm", fake)
+
+    result = run(estimation_service, make_request())
+
+    assert result["source"] == "llm"
+    assert result["model"] == "fake-model"
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("output_format", "detail_level"),
+    [
+        ("phases_table", "summary"),
+        ("line_items", "medium"),
+        ("narrative", "summary"),
+        ("narrative", "detailed"),
+    ],
+)
+def test_llm_always_gets_the_detailed_prompt(
+    estimation_service, store, monkeypatch, output_format, detail_level
+):
+    # D11: the user's level only shapes the narrative, so the model is always asked for detail
+    fake = FakeAdapter(reply=sample_estimate())
+    monkeypatch.setattr(estimation_service, "llm", fake)
+
+    run(
+        estimation_service,
+        make_request(output_format=output_format, detail_level=detail_level),
+    )
+
+    [(system_prompt, user_message, _)] = fake.calls
+    expected = render_estimation_prompt(
+        make_request(), ACTIVE_PROMPT_VERSION, DetailLevel.DETAILED
+    )
+    assert (system_prompt, user_message) == expected
 
 
 @pytest.mark.parametrize(
