@@ -8,6 +8,10 @@ Describe a software project in a form and get an estimate you can edit, price in
 | `frontend/` | Streamlit app | [frontend/README.md](frontend/README.md) |
 | `backend/` | FastAPI service, with the Redis cache | [backend/README.md](backend/README.md) |
 
+## Session 04 Demo
+
+https://github.com/user-attachments/assets/8d081f78-afa3-44db-b1ae-30f39972aeb5
+
 ## Run with Docker Compose (dry run)
 
 Compose currently runs the app **only as a dry run**. The backend uses a mock LLM: replies are invented and marked `[MOCK]`, no provider is called, and no provider API key or `.env` file is needed. A real provider will be enabled after the remaining security items are done.
