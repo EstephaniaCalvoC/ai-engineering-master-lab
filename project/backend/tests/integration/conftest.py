@@ -6,9 +6,11 @@ from fastapi.testclient import TestClient
 
 from app.config import (
     AuthSettings,
+    CacheSettings,
     ServerSettings,
     ServiceSettings,
     get_auth_settings,
+    get_cache_settings,
     get_server_settings,
     get_service_settings,
     get_tracing_settings,
@@ -17,6 +19,7 @@ from app.config.tracing import configure_tracing, shutdown_tracing
 
 GETTERS = (
     get_auth_settings,
+    get_cache_settings,
     get_server_settings,
     get_service_settings,
     get_tracing_settings,
@@ -54,6 +57,7 @@ def sample_description() -> str:
 def _clear_settings_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         *AuthSettings.model_fields,
+        *CacheSettings.model_fields,
         *ServerSettings.model_fields,
         *ServiceSettings.model_fields,
     ):
@@ -65,8 +69,10 @@ def isolated_integration_env(monkeypatch, tmp_path):
     """Isolate each integration test from the repo's .env and non-secret shell vars.
 
     API keys loaded from tests/integration/.env.integration (such as OPENAI_API_KEY and
-    ANTHROPIC_API_KEY) remain in the process environment, while ServerSettings and
-    ServiceSettings fields are cleared so each test defines its own configuration.
+    ANTHROPIC_API_KEY) remain in the process environment, while AuthSettings, CacheSettings,
+    ServerSettings and ServiceSettings fields are cleared so each test defines its own
+    configuration. CacheSettings is cleared too, so a REDIS_URL in the environment cannot
+    turn the estimate cache on: a cache hit would return the other test's estimate.
     """
     monkeypatch.chdir(tmp_path)
     _clear_settings_env(monkeypatch)
