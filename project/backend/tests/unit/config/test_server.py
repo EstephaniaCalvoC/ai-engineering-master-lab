@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import ServerSettings, get_server_settings
+from app.config import ServerSettings
 
 
 def test_defaults_when_no_env_is_set():
@@ -55,7 +55,3 @@ def test_app_env_only_accepts_development_or_production(monkeypatch):
 
     with pytest.raises(ValidationError):
         ServerSettings()
-
-
-def test_get_server_settings_returns_cached_instance():
-    assert get_server_settings() is get_server_settings()

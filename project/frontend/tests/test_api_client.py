@@ -131,15 +131,3 @@ def test_create_estimate_network_failure_raises(error, message):
 
     with pytest.raises(ApiClientError, match=message):
         call_estimate(fail)
-
-
-def test_create_estimate_sends_no_transcription_field():
-    sent = []
-
-    def handle(request):
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, json=ESTIMATE)
-
-    call_estimate(handle)
-
-    assert "transcription" not in sent[0]

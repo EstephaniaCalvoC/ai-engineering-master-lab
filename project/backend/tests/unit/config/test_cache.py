@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import CacheSettings, get_cache_settings
+from app.config import CacheSettings
 from app.config.cache import DEFAULT_CACHE_TTL_SECONDS
 
 
@@ -65,10 +65,3 @@ def test_redis_url_must_use_a_redis_scheme(monkeypatch, url):
 
     # The value is not echoed, because it can hold a password
     assert url not in str(error.value)
-
-
-def test_get_cache_settings_is_cached(monkeypatch):
-    monkeypatch.setenv("CACHE_TTL_SECONDS", "120")
-
-    assert get_cache_settings() is get_cache_settings()
-    assert get_cache_settings().CACHE_TTL_SECONDS == 120

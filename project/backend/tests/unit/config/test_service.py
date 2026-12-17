@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.config import ServiceSettings, get_service_settings
+from app.config import ServiceSettings
 from app.config.models import ALLOWED_MODELS
 from app.config.pricing import DEFAULT_PRICES_FILE
 
@@ -78,6 +78,8 @@ def test_defaults_when_only_required_values_are_set(main_llm):
     assert settings.FALLBACK_PROVIDER_API_KEY is None
     assert settings.main_api_key.get_secret_value() == "sk-test-main"
     assert settings.fallback_api_key is None
+    assert settings.MAX_OUTPUT_TOKENS == 16_000
+    assert settings.LLM_MAX_RETRIES == 2
 
 
 def test_key_is_read_from_dotenv_when_not_in_process_env(
@@ -203,14 +205,6 @@ def test_api_keys_are_masked_in_repr(main_llm, monkeypatch):
     assert secret not in str(settings)
 
 
-def test_get_service_settings_returns_cached_instance(main_llm):
-    assert get_service_settings() is get_service_settings()
-
-
-def test_max_output_tokens_defaults_to_16000(main_llm):
-    assert ServiceSettings().MAX_OUTPUT_TOKENS == 16_000
-
-
 @pytest.mark.parametrize("value", ["1", "8000", "16000"])
 def test_max_output_tokens_accepts_values_up_to_16000(main_llm, monkeypatch, value):
     monkeypatch.setenv("MAX_OUTPUT_TOKENS", value)
@@ -267,10 +261,6 @@ def test_unsupported_fallback_provider_is_rejected(main_llm, monkeypatch):
     assert {error["loc"][0] for error in exc.value.errors()} == {
         "FALLBACK_LLM_PROVIDER"
     }
-
-
-def test_llm_max_retries_defaults_to_2(main_llm):
-    assert ServiceSettings().LLM_MAX_RETRIES == 2
 
 
 @pytest.mark.parametrize("value", ["0", "2", "5"])

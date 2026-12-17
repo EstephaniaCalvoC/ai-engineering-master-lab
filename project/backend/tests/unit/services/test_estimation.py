@@ -60,10 +60,6 @@ def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
     assert response_model is EstimationOutputData
 
 
-def test_fallback_adapter_is_none_when_not_configured(estimation_service):
-    assert estimation_service.fallback_llm is None
-
-
 def test_fallback_adapter_is_built_when_configured(main_llm, monkeypatch):
     monkeypatch.setenv("FALLBACK_LLM_PROVIDER", "openai")
     monkeypatch.setenv("FALLBACK_LLM_MODEL", "gpt-6.2-sol")

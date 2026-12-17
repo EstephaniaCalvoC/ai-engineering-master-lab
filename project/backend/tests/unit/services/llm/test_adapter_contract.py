@@ -331,8 +331,17 @@ def test_reply_that_does_not_fit_the_schema_keeps_its_usage(provider, name):
     assert caught.value.usage == EXPECTED_USAGE
 
 
-@pytest.mark.parametrize("name", PROVIDERS)
-@pytest.mark.parametrize("mode", ["cut-off", "refusal"])
+@pytest.mark.parametrize(
+    "name, mode",
+    [
+        ("anthropic", "cut-off"),
+        ("openai", "cut-off"),
+        ("anthropic", "refusal"),
+        ("openai", "refusal"),
+        ("openai", "filtered"),
+        ("openai", "empty"),  # no choices at all
+    ],
+)
 def test_unusable_estimate_is_invalid(provider, name, mode):
     provider.mode = mode
 
@@ -340,24 +349,10 @@ def test_unusable_estimate_is_invalid(provider, name, mode):
         generate(make(name))
 
 
-def test_filtered_estimate_is_invalid(provider):
-    provider.mode = "filtered"
-
-    with pytest.raises(LLMInvalidResponse):
-        generate(make("openai"))
-
-
 def test_refusal_reason_is_in_the_error(provider):
     provider.mode = "refusal"
 
     with pytest.raises(LLMInvalidResponse, match="No"):
-        generate(make("openai"))
-
-
-def test_estimate_with_no_choices_is_invalid(provider):
-    provider.mode = "empty"
-
-    with pytest.raises(LLMInvalidResponse):
         generate(make("openai"))
 
 
