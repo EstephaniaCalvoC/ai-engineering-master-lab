@@ -23,6 +23,7 @@ FastAPI service (Python 3.11, managed with uv) that estimates the cost and time 
 ## Conventions
 
 - Keep routers in `app/routers/` thin: HTTP handling only. Put logic and LLM calls in `app/services/`, and request/response models in `app/schemas/`.
+- Follow `../TESTING.md` whenever you add, change, or review a test (what to test, which layer, naming, isolation, maintenance). The same rules apply to `../frontend/tests/`.
 - Test routers with FastAPI's `TestClient`, and test services directly with a mocked LLM.
 - Test fixtures: `tests/conftest.py` only registers the `--run-integration` flag and the skip logic. `tests/unit/conftest.py` provides `isolated_env` (temp directory, cleared settings and key variables) and `main_llm`. `tests/integration/conftest.py` provides `isolated_integration_env` (temp directory, cleared settings variables while keeping API keys from `.env.integration`) and `make_client(**env_overrides)` (applies per-test settings and reloads `app.services.estimation`).
 - Read configuration through `app/config/`. Any new env var goes in `.env.example` and the README table.
