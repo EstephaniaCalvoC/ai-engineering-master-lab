@@ -251,11 +251,17 @@ def test_invalid_estimate_is_failed_with_the_error_in_the_trace(
 
     assert post(client).status_code == 502
 
+    from app.services.estimation import MAX_RE_PROMPTS
+
     spans = exporter.get_finished_spans()
-    for name in ("estimate", "llm_call"):
-        span = one(spans, name)
-        assert span.status.status_code == StatusCode.ERROR
-        assert "REPLY-MARKER" in everything(span)
+    span = one(spans, "estimate")
+    assert span.status.status_code == StatusCode.ERROR
+    # Each attempt is its own llm_call span: the first try and each re-prompt
+    calls = named(spans, "llm_call")
+    assert len(calls) == 1 + MAX_RE_PROMPTS
+    for call in calls:
+        assert call.status.status_code == StatusCode.ERROR
+        assert "REPLY-MARKER" in everything(call)
 
 
 def test_mock_runs_have_app_spans_and_no_provider_spans(

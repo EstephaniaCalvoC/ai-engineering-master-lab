@@ -31,3 +31,21 @@ class LLMRateLimited(LLMError):
 
 class LLMInvalidResponse(LLMError):
     """The LLM provider returned a response that could not be parsed or validated."""
+
+
+class LLMSchemaMismatch(LLMInvalidResponse):
+    """The reply is not valid for the response model: bad JSON, a wrong field or a broken
+    rule. Asking again with `feedback` can fix it. Other invalid replies (cut off,
+    refused, empty) are not, so they go straight to the fallback."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        feedback: str,
+        usage: TokenUsage | None = None,
+        http_status: int | None = None,
+    ):
+        super().__init__(message, usage=usage, http_status=http_status)
+        # One line per problem, without the reply. Sent back to the model, never logged.
+        self.feedback = feedback

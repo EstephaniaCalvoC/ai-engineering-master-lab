@@ -16,6 +16,8 @@ from app.schemas.estimation import (
 from app.services.llm import (
     LLMInvalidResponse,
     LLMRateLimited,
+    LLMResult,
+    LLMSchemaMismatch,
     LLMUnavailable,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
@@ -113,19 +115,144 @@ def test_generate_estimation_falls_back_on_provider_errors(
     assert event["error_type"] == type(provider_error).__name__
 
 
-def test_generate_estimation_does_not_fall_back_on_invalid_response(
+class ScriptedAdapter(FakeAdapter):
+    """Answers each call with the next outcome: a reply, or an exception to raise."""
+
+    def __init__(self, *outcomes, **kwargs):
+        super().__init__(**kwargs)
+        self.outcomes = list(outcomes)
+
+    async def generate(self, system_prompt, user_message, response_model):
+        self.calls.append((system_prompt, user_message, response_model))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return LLMResult(data=outcome, model=self.model, provider=self.provider)
+
+
+def schema_mismatch() -> LLMSchemaMismatch:
+    return LLMSchemaMismatch(
+        "fake reply did not match expected schema",
+        feedback="team: each role must appear only once in the team",
+    )
+
+
+def test_schema_mismatch_is_sent_back_with_its_feedback(
     estimation_service, monkeypatch
 ):
-    main = FakeAdapter(error=LLMInvalidResponse("bad schema"))
+    main = ScriptedAdapter(schema_mismatch(), sample_estimate())
+    fallback = FakeAdapter(reply=sample_estimate(), provider="openai")
+    monkeypatch.setattr(estimation_service, "llm", main)
+    monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
+
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    assert result["provider"] == "fake"
+    assert result["fallback_used"] is False
+    assert result["estimation_output_data"] == sample_estimate()
+    assert len(main.calls) == 2
+    first_message, second_message = main.calls[0][1], main.calls[1][1]
+    assert second_message.startswith(first_message)
+    assert "team: each role must appear only once in the team" in second_message
+    assert len(fallback.calls) == 0
+
+
+def test_schema_mismatch_is_logged_as_a_reprompt(
+    estimation_service, monkeypatch, caplog
+):
+    main = ScriptedAdapter(schema_mismatch(), sample_estimate())
+    monkeypatch.setattr(estimation_service, "llm", main)
+    monkeypatch.setattr(estimation_service, "fallback_llm", None)
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    [event] = events_named(caplog, "llm_reprompt")
+    assert event["reprompt"] == 1
+    assert event["error_type"] == "LLMSchemaMismatch"
+    assert event["provider"] == "fake"
+
+
+def test_schema_mismatch_falls_back_when_the_re_prompts_run_out(
+    estimation_service, monkeypatch
+):
+    main = ScriptedAdapter(*[schema_mismatch() for _ in range(3)])
+    fallback = FakeAdapter(reply=sample_estimate(), provider="openai")
+    monkeypatch.setattr(estimation_service, "llm", main)
+    monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
+
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    assert len(main.calls) == 1 + estimation_service.MAX_RE_PROMPTS
+    assert len(fallback.calls) == 1
+    assert result["provider"] == "openai"
+    assert result["fallback_used"] is True
+
+
+def test_schema_mismatch_without_fallback_raises_after_the_re_prompts(
+    estimation_service, monkeypatch
+):
+    main = ScriptedAdapter(*[schema_mismatch() for _ in range(3)])
+    monkeypatch.setattr(estimation_service, "llm", main)
+    monkeypatch.setattr(estimation_service, "fallback_llm", None)
+
+    with pytest.raises(LLMSchemaMismatch):
+        asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    assert len(main.calls) == 1 + estimation_service.MAX_RE_PROMPTS
+
+
+@pytest.mark.parametrize(
+    "invalid_reply",
+    [
+        LLMInvalidResponse("openai reply was cut off at max_tokens"),
+        LLMInvalidResponse("anthropic did not return a structured estimate: refusal"),
+        LLMInvalidResponse("openai returned no choices in response"),
+    ],
+)
+def test_other_invalid_replies_fall_back_without_a_re_prompt(
+    estimation_service, monkeypatch, invalid_reply
+):
+    main = FakeAdapter(error=invalid_reply)
     fallback = FakeAdapter(reply=sample_estimate(), provider="openai", model="gpt-4o")
     monkeypatch.setattr(estimation_service, "llm", main)
     monkeypatch.setattr(estimation_service, "fallback_llm", fallback)
+
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    assert result["provider"] == "openai"
+    assert result["fallback_used"] is True
+    assert len(main.calls) == 1
+    assert len(fallback.calls) == 1
+
+
+def test_other_invalid_reply_without_fallback_is_raised(
+    estimation_service, monkeypatch
+):
+    main = FakeAdapter(error=LLMInvalidResponse("bad schema"))
+    monkeypatch.setattr(estimation_service, "llm", main)
+    monkeypatch.setattr(estimation_service, "fallback_llm", None)
 
     with pytest.raises(LLMInvalidResponse, match="bad schema"):
         asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert len(main.calls) == 1
-    assert len(fallback.calls) == 0
+
+
+def test_re_prompts_are_recorded_as_separate_attempts(estimation_service, monkeypatch):
+    use_logged_adapters(
+        estimation_service,
+        monkeypatch,
+        ScriptedAdapter(schema_mismatch(), sample_estimate()),
+        FakeAdapter(reply=sample_estimate(), provider="openai"),
+    )
+
+    result = asyncio.run(estimation_service.generate_estimation(REQUEST))
+
+    assert summary(result["llm_calls"]) == [
+        ("fake", "failed", "LLMSchemaMismatch", False),
+        ("fake", "completed", None, False),
+    ]
 
 
 def test_generate_estimation_propagates_error_when_no_fallback_configured(

@@ -13,7 +13,7 @@ Basic flow of `POST /api/v1/estimate`:
 1. The router checks the request. A wrong value gets a `422` before anything else runs.
 2. The service looks the request up in the exact-match cache (Redis). On a hit, it returns the stored estimate without calling an LLM.
 3. On a miss, the service renders the versioned prompt in `app/prompts/estimation/v1/` with the description, and calls the LLM. The prompt includes the historical estimates (the examples), loaded once at startup. This is the CAG part: the context is prepared once and reused instead of being retrieved per request.
-4. The reply is validated against the structured output schema. Errors and invalid replies are never cached.
+4. The reply is validated against the structured output schema. A reply that breaks the schema or one of its rules is sent back to the same model with the problems listed, up to 2 times (`MAX_RE_PROMPTS` in `app/services/estimation.py`). Other invalid replies (cut off, refused, empty) go straight to the fallback, and so does a schema failure that the re-prompts did not fix. Errors and invalid replies are never cached.
 5. The estimate is stored in the cache, and the narrative and the view are built for this request.
 6. The server responds with the estimate, its source (`llm` or `cache`) and its metadata.
 
@@ -240,10 +240,11 @@ This rule covers logs only. [Traces](#tracing) always hold the full content.
 | `llm_call_cancelled` | The call was cancelled before its reply was read to the end. |
 | `llm_call_content` | Prompt and reply, only when the content rule allows it. |
 | `llm_fallback_triggered` | The main provider failed and the fallback is about to be called. |
+| `llm_reprompt` | A reply broke the schema or a rule, and the same provider is asked again with the problems: `reprompt` (1 or 2), `provider`, `model` and `error_type`. |
 | `llm_request_failed` | A request ended with an LLM error. |
 | `model_prices_reloaded`, `model_prices_reload_failed` | The price file was read again, or its new content was rejected. |
 
-There is one `llm_call_*` event per call, so a request that uses the fallback has two. Their fields:
+There is one `llm_call_*` event per call, so a request with a re-prompt or a fallback has more than one. Their fields:
 
 | Field | Meaning |
 |-------|---------|
@@ -358,14 +359,14 @@ Errors:
 | `401` | Missing or wrong `X-API-Key`. | `unauthorized` |
 | `422` | The request does not match the rules above. | Pydantic's validation errors, with `type` and `msg`. |
 | `429` | The provider rate-limited the request, and the fallback, if any, also failed. | A message in plain text. |
-| `502` | The provider returned a reply that is not a valid estimate. | A message in plain text. |
+| `502` | The provider returned a reply that is not a valid estimate, and neither the re-prompts nor the fallback, if any, produced one. | A message in plain text. |
 | `503` | The provider is unavailable. | A message in plain text. |
 
 Errors and invalid replies are not cached, so the same request calls the LLM again.
 
 ### LLM call metadata
 
-`llm_calls` has one entry for each LLM call of the request, in order. There are two when the main provider failed and the fallback answered. Each entry has the values of the call's `llm_call_*` log event:
+`llm_calls` has one entry for each LLM call of the request, in order, including the re-prompts. There are two when the main provider failed and the fallback answered. Each entry has the values of the call's `llm_call_*` log event:
 
 - `provider`, `model`, `operation`, `prompt_version` and `request_id`.
 - `outcome` (`completed`, `failed` or `cancelled`), `error_type` (the error's class name) and `http_status`.

@@ -23,6 +23,7 @@ from app.services.llm import (
     LLMError,
     LLMInvalidResponse,
     LLMRateLimited,
+    LLMSchemaMismatch,
     LLMUnavailable,
     StreamStats,
     TokenUsage,
@@ -304,6 +305,20 @@ def test_reply_that_does_not_fit_the_schema_is_invalid(provider, name, reply):
 
     with pytest.raises(LLMInvalidResponse):
         generate(make(name))
+
+
+@pytest.mark.parametrize("name", PROVIDERS)
+def test_schema_mismatch_names_the_problems_without_the_reply(provider, name):
+    provider.estimate_reply = json.dumps({"phases": [], "secret": "REPLY-MARKER"})
+
+    with pytest.raises(LLMSchemaMismatch) as caught:
+        generate(make(name))
+
+    # The feedback goes back to the model, so it says what is wrong...
+    assert "team: Field required" in caught.value.feedback
+    assert "phases: " in caught.value.feedback
+    # ...and never copies the reply's values
+    assert "REPLY-MARKER" not in caught.value.feedback
 
 
 @pytest.mark.parametrize("name", PROVIDERS)

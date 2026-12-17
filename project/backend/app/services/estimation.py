@@ -26,7 +26,11 @@ from app.services.estimate_cache import (
     short_cache_key,
 )
 from app.services.llm import (
+    LLMAdapter,
+    LLMInvalidResponse,
     LLMRateLimited,
+    LLMResult,
+    LLMSchemaMismatch,
     LLMUnavailable,
     build_adapter,
 )
@@ -36,9 +40,13 @@ from app.services.narrative import render_estimation
 logger = get_logger(__name__)
 settings = get_service_settings()
 
-# Provider failures that trigger the fallback. Invalid replies do not, so a bad reply
-# from the main provider is reported instead of being retried on another provider.
-FALLBACK_ERRORS = (LLMRateLimited, LLMUnavailable)
+# Failures that move on to the fallback: provider errors, and invalid replies that asking
+# again cannot fix. A reply that breaks the schema is asked again first (see
+# generate_with_feedback), and only reaches the fallback once those re-prompts are used up.
+FALLBACK_ERRORS = (LLMRateLimited, LLMUnavailable, LLMInvalidResponse)
+
+# Times a schema-breaking reply is sent back to the same provider with its errors
+MAX_RE_PROMPTS = 2
 
 # Loaded at import too: the app doesn't start with a missing or invalid price file
 prices = PriceCatalog(settings.MODEL_PRICES_FILE)
@@ -89,6 +97,49 @@ def log_fallback(exc: Exception) -> None:
         to_model=fallback_llm.model,
         error_type=type(exc).__name__,
     )
+
+
+def log_reprompt(adapter: LLMAdapter, exc: LLMSchemaMismatch, number: int) -> None:
+    # Only the error type: the message can quote the reply
+    logger.info(
+        "llm_reprompt",
+        provider=adapter.provider,
+        model=adapter.model,
+        reprompt=number,
+        error_type=type(exc).__name__,
+    )
+
+
+def with_feedback(user_message: str, feedback: str) -> str:
+    return (
+        f"{user_message}\n\n"
+        "Your previous reply was rejected for these reasons:\n"
+        f"{feedback}\n"
+        "Return the whole estimate again, with these problems fixed."
+    )
+
+
+async def generate_with_feedback(
+    adapter: LLMAdapter,
+    system_prompt: str,
+    user_message: str,
+    calls: list[LLMCallRecord | None],
+) -> LLMResult[EstimationOutputData]:
+    """Ask for an estimate. A reply that breaks the schema or one of its rules is sent
+    back with the errors, up to MAX_RE_PROMPTS times. Each failed attempt that is asked
+    again is added to `calls`. The last failure is raised, and the caller records it."""
+    reprompts = 0
+    message = user_message
+    while True:
+        try:
+            return await adapter.generate(system_prompt, message, EstimationOutputData)
+        except LLMSchemaMismatch as exc:
+            if reprompts == MAX_RE_PROMPTS:
+                raise
+            reprompts += 1
+            calls.append(exc.call)
+            log_reprompt(adapter, exc, reprompts)
+            message = with_feedback(user_message, exc.feedback)
 
 
 def log_cache_failure(operation: str, exc: Exception) -> None:
@@ -219,17 +270,18 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
     )
 
     fallback_used = False
-    # One record per attempt, in order. None comes from an adapter that is not logged.
+    # One record per attempt, in order, re-prompts included. None comes from an adapter
+    # that is not logged.
     calls: list[LLMCallRecord | None] = []
     try:
-        result = await llm.generate(system_prompt, user_message, EstimationOutputData)
+        result = await generate_with_feedback(llm, system_prompt, user_message, calls)
     except FALLBACK_ERRORS as exc:
         if fallback_llm is None:
             raise
         log_fallback(exc)
         calls.append(exc.call)
-        result = await fallback_llm.generate(
-            system_prompt, user_message, EstimationOutputData
+        result = await generate_with_feedback(
+            fallback_llm, system_prompt, user_message, calls
         )
         fallback_used = True
     calls.append(result.call)

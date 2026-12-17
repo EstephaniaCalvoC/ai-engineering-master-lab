@@ -9,6 +9,7 @@ from app.services.llm.errors import (
     LLMError,
     LLMInvalidResponse,
     LLMRateLimited,
+    LLMSchemaMismatch,
     LLMUnavailable,
 )
 from app.services.llm.factory import build_adapter
@@ -19,6 +20,7 @@ __all__ = [
     "LLMInvalidResponse",
     "LLMRateLimited",
     "LLMResult",
+    "LLMSchemaMismatch",
     "LLMUnavailable",
     "Message",
     "StreamStats",

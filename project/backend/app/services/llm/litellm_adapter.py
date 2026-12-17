@@ -23,6 +23,7 @@ from app.services.llm.errors import (
     LLMError,
     LLMInvalidResponse,
     LLMRateLimited,
+    LLMSchemaMismatch,
     LLMUnavailable,
 )
 
@@ -31,6 +32,14 @@ LLM_TIMEOUT_SECONDS = 300.0
 
 # Without it, LiteLLM prints a help banner as plain text, which would break the JSON logs
 litellm.suppress_debug_info = True
+
+
+def _schema_feedback(exc: ValidationError) -> str:
+    """One line per problem. The input values are left out: they hold the reply."""
+    return "\n".join(
+        f"{'.'.join(str(part) for part in error['loc']) or 'reply'}: {error['msg']}"
+        for error in exc.errors(include_url=False, include_input=False)
+    )
 
 
 def _usage(usage) -> TokenUsage | None:
@@ -136,8 +145,9 @@ class LiteLLMAdapter(LLMAdapter):
         try:
             data = response_model.model_validate_json(choice.message.content or "")
         except ValidationError as exc:
-            raise LLMInvalidResponse(
+            raise LLMSchemaMismatch(
                 f"{self.provider} reply did not match expected schema: {exc}",
+                feedback=_schema_feedback(exc),
                 usage=usage,
             ) from exc
         return LLMResult(
