@@ -90,6 +90,10 @@ def _http_error(response: httpx.Response) -> ApiClientError:
             # Validation errors (422), with the type of the first failing field
             code = detail[0].get("type") if detail else None
             detail = "; ".join(item["msg"] for item in detail)
+        elif isinstance(detail, dict):
+            # Input guardrail block (400): a stable reason and a readable message
+            code = detail["reason"]
+            detail = detail["message"]
     except (ValueError, KeyError, TypeError, AttributeError):
         detail = response.reason_phrase
     return ApiClientError(f"Request failed ({response.status_code}): {detail}", code)

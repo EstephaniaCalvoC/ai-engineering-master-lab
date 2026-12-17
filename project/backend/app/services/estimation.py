@@ -7,6 +7,7 @@ from structlog.contextvars import bound_contextvars
 from app.config import get_cache_settings, get_service_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
+from app.guardrails.input import check_input
 from app.observability.spans import AppSpan
 from app.prompts.loader import (
     ACTIVE_PROMPT_VERSION,
@@ -251,6 +252,9 @@ def build_result(
 
 
 async def _generate_estimation(request: EstimationRequest) -> dict:
+    # Before the cache: a blocked description is never looked up, answered or stored
+    check_input(request.description)
+
     cached = read_cache(request)
     if cached is not None:
         # A hit makes no LLM call, and this request did not use the fallback either

@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.config.logger import get_logger
+from app.guardrails.input import InputGuardrailViolation
 from app.routers.auth import require_api_key
 from app.schemas.estimation import EstimationRequest, EstimationResponse
 from app.services.estimation import generate_estimation
@@ -33,6 +34,13 @@ def _log_llm_error(log, operation: str, exc: LLMError) -> None:
 async def estimate(request: EstimationRequest):
     try:
         result = await generate_estimation(request)
+    except InputGuardrailViolation as exc:
+        # Only the reason: the description is never logged or echoed
+        logger.warning("input_blocked", reason=exc.reason)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"reason": exc.reason, "message": exc.message},
+        ) from exc
     except LLMRateLimited as exc:
         _log_llm_error(logger.warning, "estimate", exc)
         raise HTTPException(

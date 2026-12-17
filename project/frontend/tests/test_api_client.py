@@ -68,6 +68,15 @@ def test_validation_error_carries_the_error_code():
     assert caught.value.code == "string_too_short"
 
 
+def test_blocked_input_shows_its_message_and_carries_the_reason():
+    detail = {"reason": "pii_email", "message": "Remove the email."}
+
+    with pytest.raises(ApiClientError, match=r"400\): Remove the email") as caught:
+        call_estimate(lambda request: httpx.Response(400, json={"detail": detail}))
+
+    assert caught.value.code == "pii_email"
+
+
 @pytest.mark.parametrize(
     ("status_code", "body", "message"),
     [

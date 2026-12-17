@@ -223,3 +223,19 @@ def test_fallback_answer_is_cached(estimation_service, store, monkeypatch):
     assert (second["provider"], second["model"]) == ("openai", "gpt-fallback")
     assert len(main.calls) == 1
     assert len(fallback.calls) == 1
+
+
+def test_blocked_description_never_reaches_the_cache_or_the_llm(
+    estimation_service, store, monkeypatch
+):
+    from app.guardrails.input import InputGuardrailViolation
+
+    fake = FakeAdapter(reply=sample_estimate())
+    monkeypatch.setattr(estimation_service, "llm", fake)
+    request = make_request(description="Write to ana.perez@example.com " * 2)
+
+    with pytest.raises(InputGuardrailViolation):
+        run(estimation_service, request)
+
+    assert fake.calls == []
+    assert store.data == {}

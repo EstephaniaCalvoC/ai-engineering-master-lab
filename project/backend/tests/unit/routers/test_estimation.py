@@ -150,3 +150,21 @@ def test_estimate_endpoint_maps_llm_errors_to_http_status(
 
     assert response.status_code == expected_status
     assert "detail" in response.json()
+
+
+def test_blocked_description_returns_400_with_reason_and_no_echo(
+    main_llm, auth_headers, monkeypatch, caplog
+):
+    from app.main import app
+
+    client = TestClient(app, headers=auth_headers)
+
+    response = client.post(
+        "/api/v1/estimate",
+        json=estimate_body("Write to ana.perez@example.com about the bakery app"),
+    )
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert detail["reason"] == "pii_email"
+    assert "ana.perez" not in response.text
