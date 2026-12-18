@@ -1,0 +1,170 @@
+✍️ Exercise - Conversational Memory and Enriched Context 🔴
+
+Antonio Perez
+
+Updated Dec 15, 2026
+
+⏱ The deadline is Sunday, December 20 at the end of the day.
+
+Repository
+
+Up until session 04, we have treated the estimator as a transactional system: a transcript goes in, an estimate comes out. This works well for the "I want to estimate this project and forget about it" use case, but not for what actually happens in a company: an iterative conversation where the client refines the scope, adds new information, uploads supporting documents, and expects the system to remember which project we are talking about.
+
+Before the live session, we are going to close this gap with two concrete changes. First, the estimator will maintain conversational memory within the same session: the context of the ongoing project is preserved across turns without resending the entire raw history on every call. Second, it will accept attachments: PDFs and Word documents that enrich the transcript with technical specifications, previous proposals, or architecture diagrams. On top of that foundation, the live session will build the advanced pieces—memory compression with anchors, dynamic tiering, and, in the second hour, the Actor-Critic-Boss pattern.
+
+The exercise is demanding but well-scoped. If you only get partway through, come to the live session with whatever you have: we will kick off with a brief review of solutions and continue together from there. However, anyone who finishes completely will be able to focus on the new material instead of doing standard engineering while trying to follow the live session.
+
+Starting Point
+What you have at the end of session 04:
+
+AI service in FastAPI with a provider wrapper that abstracts OpenAI and Anthropic, caching, streaming, and basic observability with structlog.
+
+Main estimator endpoint that receives typed parameters (a form, not free-form chat) and a transcript, and returns a structured estimate validated by a Pydantic schema.
+
+Versioned Jinja2 templates for the prompts.
+
+Programmatic guardrails on the output.
+
+Streamlit client with a form that produces the typed parameters.
+
+If in session 03 you chose a stack other than Streamlit for the client, translate the client steps to your stack: the pattern is identical, only the APIs change. Remember that the frontend and business backend are your choice, and that the AI service code is always Python with FastAPI.
+
+Learning Objectives
+By the end of this exercise, you should be able to defend in a technical conversation:
+
+The operational difference between history (the messages array that travels to the API on each call) and memory (the knowledge about the ongoing project that is preserved and reused).
+
+Why the sliding window is the reasonable default strategy when starting out, and what concrete problems push you to replace it.
+
+How to cleanly separate conversational history management from project fact management (project_metadata).
+
+The two canonical ways of processing attachments: sending them directly to the multimodal LLM vs. extracting text locally with pypdf/PyMuPDF. When to choose each.
+
+How to handle multipart/form-data with FastAPI when there are typed parameters and files in the same request.
+
+What Is Included in the Exercise
+Conversational session with an identifier. A new POST /sessions endpoint that creates an empty session and returns a session_id. Estimation requests will carry this identifier.
+
+Conversational memory with a sliding window. The AI service keeps the message history associated with each session_id in process memory (a dictionary, no database), retaining the last N turns.
+
+project_metadata separated from history. A dictionary per session that captures the relevant facts of the ongoing project (name, assumed team, mentioned technologies, agreed scope). It is injected into the system prompt on every turn and lives apart from the history.
+
+Multi-turn endpoint. A new POST /sessions/{session_id}/estimate endpoint that accepts a transcript plus an optional list of attachments, and returns the estimate. The history and project_metadata are updated automatically with each call.
+
+Attachments. Support for attached PDFs and Word documents in multipart/form-data. Implement one of the two paths of your choice:
+
+Path A (direct multimodal): upload the PDF directly to the LLM using the OpenAI or Anthropic Files API. Simpler, less code, coupled to the multimodal provider.
+
+Path B (local extraction): extract text locally with pypdf or PyMuPDF for PDFs and python-docx for Word, and send the extracted text as part of the prompt. More control, provider-independent, sets the stage for RAG chunking in module 3.
+
+What Is Not Included
+Cumulative summary strategy or hybrid strategy with anchors — these will be built in the live session.
+
+Dynamic tiering derived from context at runtime — this will be built in the live session.
+
+Persistence of memory across service restarts — an in-process memory dictionary is sufficient for this phase.
+
+Integrated web search and function calling for the business backend database — these appear in the theoretical material, but are not implemented here.
+
+Any part of the Actor-Critic-Boss pattern — second hour of the live session.
+
+Guided Steps
+Each step states the goal. You decide the implementation details; the complete solution is on a branch in the repository (solutions/session-05) in case you get stuck.
+
+Step 1 — Model the session state
+
+Create a sessions.py module in the AI service with two structures:
+
+ConversationHistory: a bounded list of messages with the sliding window logic. When it exceeds N turns, it discards the oldest ones while always preserving the system prompt.
+
+ProjectMetadata: a Pydantic model with fields like project_name, assumed_team_size, mentioned_technologies (list), agreed_scope (free text).
+
+Both structures live inside a Session class indexed by session_id in an in-process memory dictionary. No database, no Redis. Briefly document in docstrings why you are accepting this volatility at this stage.
+
+Step 2 — Endpoint to create sessions
+
+Add POST /sessions that returns {"session_id": "..."}. The identifier can be a UUID v4. If the client wants to reuse memory across pages, the session_id travels in every subsequent request.
+
+Step 3 — Attachment support in the main endpoint
+
+Implement the path you chose (A or B). Define the POST /sessions/{session_id}/estimate endpoint accepting multipart/form-data with two fields:
+
+transcript: the text of the transcript (string).
+
+attachments: optional list of UploadFile with the supporting documentation.
+
+If you go with Path A, use the Files API of your preferred provider and reference the files in the message content block. If you go with Path B, extract the text in the AI service and concatenate it to the transcript with a clear separator (--- attachment: filename.pdf ---) before passing it to the prompt.
+
+Document in the README which path you chose and why.
+
+Step 4 — Injecting project_metadata into the system prompt
+
+Modify the Jinja2 template for the system prompt so that it receives a <project_metadata> block with the known facts about the project. If project_metadata is empty (first call of the session), the block is also empty.
+
+After each LLM response, update project_metadata by extracting the relevant facts from the new interaction. For this phase, you can do it in two ways:
+
+Simple heuristic: parse the LLM response looking for patterns (regex or basic logic) to extract the project name, mentioned technologies, etc.
+
+LLM extractor: a second call to the LLM with a specific prompt that returns a JSON with the ProjectMetadata fields.
+
+Either one is valid. The heuristic is cheaper and faster; the extractor is more robust but adds one call per turn. Justify your decision in the README.
+
+Step 5 — Managing history with a sliding window
+
+Implement the sliding window logic in ConversationHistory. Suggestions:
+
+Keep the system prompt as an invariant (always present).
+
+Define MAX_TURNS = 6 as the default value (configurable). One turn is a user+assistant pair.
+
+When the limit is exceeded, discard the oldest pairs.
+
+Expose a to_messages_list() method that returns the messages array ready to pass to the LLM API, with the system prompt regenerated from the current project_metadata.
+
+Step 6 — Adapt the client
+
+Adjust your client (Streamlit or whichever stack you are using) to:
+
+Create a session when the page loads and save the session_id in session_state.
+
+Show a text field for the transcript and a multi-file selector.
+
+Display the current project_metadata in a sidebar or expandable panel (useful for debugging and so the student can see the separation between memory and history).
+
+Keep a "New conversation" button that calls POST /sessions again and resets the state.
+
+Step 7 — Minimal tests
+
+Add two or three integration tests with pytest and httpx.AsyncClient:
+
+A session that chains two requests and verifies that project_metadata is updated correctly.
+
+A request with an attached PDF that verifies the document's content influences the estimate (this can be a qualitative test: check that a specific field of the output changes when the attachment is added).
+
+A test that sends 8 turns to the same session and verifies that the effective history sent to the LLM never exceeds the configured MAX_TURNS.
+
+"Done" Criteria
+The exercise is complete when:
+
+POST /sessions creates a session and returns a session_id.
+
+POST /sessions/{session_id}/estimate accepts multipart/form-data with a transcript and optional attachments, and returns an estimate that conforms to the existing Pydantic schema.
+
+After several turns in the same session, the LLM responds coherently regarding the ongoing project (it doesn't "forget" the project name between turns).
+
+project_metadata updates visibly across turns.
+
+The history respects the sliding window limit.
+
+There is a brief README stating which attachment path you chose and why, and how you extract project_metadata.
+
+The tests from Step 7 pass locally.
+
+Deliverable
+A pre-session-05 branch in your repository with all the changes.
+
+A brief README updated with how to run it, how to execute the tests, which attachment path you chose, and how you extract project_metadata.
+
+A screenshot or GIF of the new interface showing a conversation of at least three turns with the project_metadata panel visible (optional, but helpful for the live review).
+
+Submission deadline. Send the link to your branch to Lia via WhatsApp or email at lia@lidr.co, at least two days before the live session. Late submissions cannot be included in the group review at the start of the live session.
