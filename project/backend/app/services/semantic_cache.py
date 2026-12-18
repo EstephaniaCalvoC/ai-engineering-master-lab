@@ -92,13 +92,15 @@ class SemanticLookup:
     `vector` is None when the description could not be embedded. `nearest` is the closest
     stored estimate in the bucket, whatever its distance, and `distance` is how far it is.
     `is_hit` is true only when the cache serves `nearest`: the mode is "on" and the
-    distance is within the threshold.
+    distance is within the threshold. `would_hit` ignores the mode: it is true whenever the
+    distance is within the threshold, so `log_only` shows what "on" would have served.
     """
 
     vector: list[float] | None
     nearest: CachedEstimate | None
     distance: float | None
     is_hit: bool
+    would_hit: bool = False
 
 
 MISS = SemanticLookup(vector=None, nearest=None, distance=None, is_hit=False)
@@ -148,6 +150,10 @@ class SemanticEstimateCache:
     @property
     def mode(self) -> Mode:
         return self._mode
+
+    @property
+    def max_distance(self) -> float:
+        return self._max_distance
 
     def _bucket(self, request: EstimationRequest, prompt_version: str) -> str:
         return bucket_key(
@@ -199,8 +205,9 @@ class SemanticEstimateCache:
             # An invalid stored entry is a miss too: the next stored answer is a new entry
             log_failure("lookup", exc)
             return SemanticLookup(vector, None, None, False)
-        is_hit = self._mode == "on" and distance <= self._max_distance
-        return SemanticLookup(vector, nearest, distance, is_hit)
+        would_hit = distance <= self._max_distance
+        is_hit = self._mode == "on" and would_hit
+        return SemanticLookup(vector, nearest, distance, is_hit, would_hit)
 
     async def store(
         self,

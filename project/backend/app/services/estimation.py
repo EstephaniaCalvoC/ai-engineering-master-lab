@@ -200,6 +200,8 @@ async def read_semantic(request: EstimationRequest) -> SemanticLookup:
             "semantic_cache_lookup",
             mode=semantic_cache.mode,
             distance=round(lookup.distance, 4),
+            max_distance=semantic_cache.max_distance,
+            would_hit_if_on=lookup.would_hit,
             hit=lookup.is_hit,
         )
     return lookup
