@@ -38,6 +38,11 @@ from app.services.llm import (
 )
 from app.services.llm.logged_adapter import LoggedAdapter
 from app.services.narrative import render_estimation
+from app.services.semantic_cache import (
+    MISS,
+    SemanticLookup,
+    build_semantic_cache,
+)
 
 logger = get_logger(__name__)
 settings = get_service_settings()
@@ -88,6 +93,11 @@ fallback_llm = (
 MAIN_MODEL = llm.model
 FALLBACK_MODEL = fallback_llm.model if fallback_llm else None
 cache: EstimateCache | None = build_estimate_cache(
+    get_cache_settings(), main_model=MAIN_MODEL, fallback_model=FALLBACK_MODEL
+)
+
+# Semantic cache (S4-O1-B), checked after an exact-match miss. None when it is off.
+semantic_cache = build_semantic_cache(
     get_cache_settings(), main_model=MAIN_MODEL, fallback_model=FALLBACK_MODEL
 )
 
@@ -177,6 +187,31 @@ def write_cache(request: EstimationRequest, estimate: CachedEstimate) -> None:
     except RedisError as exc:
         # The answer is already computed, so the caller still gets it
         log_cache_failure("set", exc)
+
+
+async def read_semantic(request: EstimationRequest) -> SemanticLookup:
+    """Look for a similar description. A failing semantic cache counts as a miss."""
+    if semantic_cache is None:
+        return MISS
+    lookup = await semantic_cache.lookup(request, ACTIVE_PROMPT_VERSION)
+    if lookup.distance is not None:
+        # Only numbers: this is the data for tuning SEMANTIC_CACHE_MAX_DISTANCE
+        logger.info(
+            "semantic_cache_lookup",
+            mode=semantic_cache.mode,
+            distance=round(lookup.distance, 4),
+            hit=lookup.is_hit,
+        )
+    return lookup
+
+
+async def write_semantic(
+    request: EstimationRequest, estimate: CachedEstimate, lookup: SemanticLookup
+) -> None:
+    if semantic_cache is not None:
+        await semantic_cache.store(
+            request, ACTIVE_PROMPT_VERSION, estimate, lookup.vector
+        )
 
 
 async def generate_estimation(request: EstimationRequest) -> dict:
@@ -297,6 +332,18 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
             calls=[],
         )
 
+    semantic = await read_semantic(request)
+    if semantic.is_hit and semantic.nearest is not None:
+        return build_result(
+            request,
+            semantic.nearest.estimation_output_data,
+            source="semantic_cache",
+            model=semantic.nearest.model,
+            provider=semantic.nearest.provider,
+            fallback_used=False,
+            calls=[],
+        )
+
     # Always detailed (D11): the user's level only shapes the narrative built below
     system_prompt, user_message = render_estimation_prompt(
         request, ACTIVE_PROMPT_VERSION, DetailLevel.DETAILED
@@ -321,14 +368,13 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
 
     # Only a reply that passed validation gets here. Errors and invalid replies raise
     # before this point, so they are never stored. A fallback answer is stored too (D8).
-    write_cache(
-        request,
-        CachedEstimate(
-            estimation_output_data=result.data,
-            model=result.model,
-            provider=result.provider,
-        ),
+    stored = CachedEstimate(
+        estimation_output_data=result.data,
+        model=result.model,
+        provider=result.provider,
     )
+    write_cache(request, stored)
+    await write_semantic(request, stored, semantic)
 
     return build_result(
         request,

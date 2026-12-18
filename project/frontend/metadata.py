@@ -16,7 +16,7 @@ ESTIMATION = "estimation"
 STEPS = ((ESTIMATION, "Estimation step"),)
 UNKNOWN = "—"
 # The labels of the backend's `source` values (api_client.SOURCES)
-SOURCE_LABELS = {"llm": "LLM", "cache": "Cache"}
+SOURCE_LABELS = {"llm": "LLM", "cache": "Cache", "semantic_cache": "Similar cache"}
 # Values up to this length stay on one line in the narrow sidebar
 MAX_UNBROKEN_CHARS = 12
 NO_BREAK_SPACE = " "

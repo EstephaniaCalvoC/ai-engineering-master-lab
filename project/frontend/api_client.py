@@ -12,7 +12,7 @@ UNAUTHORIZED_MESSAGE = (
 # including the backend's retries and fallback
 ESTIMATE_TIMEOUT = httpx.Timeout(10.0, read=300.0)
 # Where the backend says the estimate came from (S4-009, S4-012)
-SOURCES = ("llm", "cache")
+SOURCES = ("llm", "cache", "semantic_cache")
 
 
 class ApiClientError(Exception):

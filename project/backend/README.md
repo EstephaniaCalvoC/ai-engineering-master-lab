@@ -189,6 +189,10 @@ The Redis service uses the image `redis/redis-stack-server:7.4.0-v8`, which incl
 | `LLM_MAX_RETRIES` | No | Number of automatic retries on transient errors (408, 409, 429, 5xx, timeouts, connection errors), made by the LiteLLM `Router`. It also retries an OpenAI 403, and a non-streaming reply that isn't JSON. After the last failed retry it waits again before raising the error, so a fallback starts later. With a `Retry-After` header of up to 60 s, it waits that long. Defaults to `2`. Set to `0` to disable retries. |
 | `REDIS_URL` | No | Redis URL for the exact-match estimate cache, such as `redis://127.0.0.1:6379/0` or `rediss://` for TLS. It can hold a password, so keep it in `.env`. Empty (the default) turns the cache off. Must start with `redis://` or `rediss://`. See [Exact-match cache](#exact-match-cache). |
 | `CACHE_TTL_SECONDS` | No | How long a cached estimate is kept, in seconds. Defaults to `86400` (24 hours). The cache key ignores the model and provider, so this also bounds how long an answer from an old model can be served. Must be greater than `0`. |
+| `SEMANTIC_CACHE_MODE` | No | `off` (default), `log_only` or `on`. The semantic cache is checked after an exact-match miss. `log_only` logs the nearest stored estimate and its distance (`semantic_cache_lookup`) but never serves it. Needs `REDIS_URL` (Redis Stack) and the embedding key. A hit has `source: "semantic_cache"`. |
+| `SEMANTIC_CACHE_MAX_DISTANCE` | No | Largest cosine distance (0 to 2) that counts as a hit. Defaults to `0.1`. Not tuned: read the logged distances in `log_only` mode first. |
+| `EMBEDDING_MODEL` | No | Embedding model, in LiteLLM's naming. Defaults to `text-embedding-3-small`. |
+| `EMBEDDING_PROVIDER_API_KEY` | No | Name of the env var that holds the embedding API key. Defaults to `OPENAI_API_KEY`. |
 | `HOST` | No | Server host. Defaults to `127.0.0.1`. |
 | `PORT` | No | Server port. Defaults to `8001`. |
 | `TRACING_ENABLED` | No | Enable or disable Arize AX tracing. Defaults to `true`. Tracing is skipped if `ARIZE_SPACE_ID` or `ARIZE_API_KEY` is unset. |

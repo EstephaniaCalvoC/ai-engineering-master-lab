@@ -177,7 +177,7 @@ class EstimationResponse(BaseModel):
     # The level of `estimation`: always detailed for formats other than narrative
     detail_level: DetailLevel
     # Where the structured estimate came from
-    source: Literal["llm", "cache"]
+    source: Literal["llm", "cache", "semantic_cache"]
     model: str
     provider: str
     # Version of the prompt folder that produced this estimate (app/prompts/loader.py)

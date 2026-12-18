@@ -106,7 +106,7 @@ New work: the current code has only the provider's prompt cache, which is a diff
 
 Added to this backlog. The exercise reserves both for the live session, whose solution may differ.
 
-- [ ] **S4-O1-B** Semantic cache with RedisVL `SemanticCache`, checked after an exact-match miss. Filter on project type, prompt version and schema hash, so only the description is matched by meaning. Needs an embedding model and a tuned distance threshold. Add `semantic_cache` as a source.
+- [x] **S4-O1-B** Semantic cache with RedisVL `SemanticCache`, checked after an exact-match miss. Filter on project type, prompt version and schema hash, so only the description is matched by meaning. Needs an embedding model and a tuned distance threshold. Add `semantic_cache` as a source.
 - [ ] **S4-O2-B** Guardrails. Input: prompt injection (including a description that closes `<project_description>`) and off-topic text. Output: sanity limits beyond the schema, such as hours and duration. Cache only responses that pass.
 
 Bonus items from the exercise:

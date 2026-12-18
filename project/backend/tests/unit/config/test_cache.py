@@ -65,3 +65,31 @@ def test_redis_url_must_use_a_redis_scheme(monkeypatch, url):
 
     # The value is not echoed, because it can hold a password
     assert url not in str(error.value)
+
+
+def test_semantic_cache_is_off_by_default():
+    settings = CacheSettings()
+
+    assert settings.SEMANTIC_CACHE_MODE == "off"
+    assert settings.SEMANTIC_CACHE_MAX_DISTANCE == 0.1
+
+
+def test_semantic_cache_needs_redis(monkeypatch):
+    monkeypatch.setenv("SEMANTIC_CACHE_MODE", "log_only")
+
+    with pytest.raises(ValidationError, match="needs REDIS_URL"):
+        CacheSettings()
+
+
+def test_semantic_cache_can_be_turned_on_with_redis(monkeypatch):
+    monkeypatch.setenv("SEMANTIC_CACHE_MODE", "on")
+    monkeypatch.setenv("REDIS_URL", "redis://localhost:6379/0")
+
+    assert CacheSettings().SEMANTIC_CACHE_MODE == "on"
+
+
+def test_embedding_key_must_be_a_variable_name(monkeypatch):
+    monkeypatch.setenv("EMBEDDING_PROVIDER_API_KEY", "sk-abc 123")
+
+    with pytest.raises(ValidationError, match="name of an environment variable"):
+        CacheSettings()
