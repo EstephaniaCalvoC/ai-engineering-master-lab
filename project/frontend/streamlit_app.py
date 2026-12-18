@@ -111,6 +111,8 @@ st.session_state.setdefault("phases", [])
 st.session_state.setdefault("team_settings", {})
 st.session_state.setdefault("estimate_requested", False)
 st.session_state.setdefault("estimate_error", None)
+# Message for a description the backend found too vague to estimate
+st.session_state.setdefault("estimate_notice", None)
 # One entry for each estimate the backend served, for the metadata panel
 st.session_state.setdefault("llm_history", [])
 st.session_state.setdefault("show_metadata", False)
@@ -135,6 +137,7 @@ if not (
 def go_home() -> None:
     st.session_state.screen = HOME
     st.session_state.estimate_error = None
+    st.session_state.estimate_notice = None
 
 
 def start_new_estimation() -> None:
@@ -144,6 +147,7 @@ def start_new_estimation() -> None:
             del st.session_state[key]
     st.session_state.estimate_requested = False
     st.session_state.estimate_error = None
+    st.session_state.estimate_notice = None
     st.session_state.screen = FORM
 
 
@@ -151,6 +155,7 @@ def request_estimate() -> None:
     # Runs before the rerun, so the submit button is already disabled while the call runs
     st.session_state.estimate_requested = True
     st.session_state.estimate_error = None
+    st.session_state.estimate_notice = None
 
 
 def record_metadata(response: dict) -> None:
@@ -258,9 +263,14 @@ def generate_estimate() -> None:
         st.session_state.estimate_error = str(exc)
         st.session_state.estimate_requested = False
         return
+    record_metadata(result)
+    if result.get("status") == "out_of_scope":
+        # Stay on the form, with the description kept, so the user can add detail
+        st.session_state.estimate_notice = result["estimation"]
+        st.session_state.estimate_requested = False
+        st.rerun()
     data = result["estimation_output_data"]
     st.session_state.result = result
-    record_metadata(result)
     st.session_state.submitted_request = {
         "description": description,
         "project_type": st.session_state.project_type,
@@ -638,6 +648,8 @@ def show_form() -> None:
         generate_estimate()
     if st.session_state.estimate_error:
         st.error(st.session_state.estimate_error)
+    if st.session_state.estimate_notice:
+        st.warning(st.session_state.estimate_notice)
 
 
 def show_actions() -> None:

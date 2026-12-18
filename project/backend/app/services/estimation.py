@@ -8,6 +8,7 @@ from app.config import get_cache_settings, get_service_settings
 from app.config.logger import get_logger
 from app.config.pricing import PriceCatalog
 from app.guardrails.input import check_input
+from app.guardrails.output import is_out_of_scope, out_of_scope_message
 from app.observability.spans import AppSpan
 from app.prompts.loader import (
     ACTIVE_PROMPT_VERSION,
@@ -194,9 +195,11 @@ async def generate_estimation(request: EstimationRequest) -> dict:
             span.set_output(
                 {
                     **output,
-                    "estimation_output_data": result[
-                        "estimation_output_data"
-                    ].model_dump(mode="json"),
+                    "estimation_output_data": (
+                        result["estimation_output_data"].model_dump(mode="json")
+                        if result["estimation_output_data"]
+                        else None
+                    ),
                 }
             )
             span.completed()
@@ -237,7 +240,23 @@ def build_result(
 ) -> dict:
     """The response for one request. The narrative and the view are built here, for each
     request, so they are never read from the cache (D6, D11)."""
+    if is_out_of_scope(estimate):
+        # No numbers are shown for an estimate the model does not trust
+        return {
+            "status": "out_of_scope",
+            "estimation": out_of_scope_message(estimate),
+            "estimation_output_data": None,
+            "output_format": request.output_format,
+            "detail_level": request.applied_detail_level,
+            "source": source,
+            "model": model,
+            "provider": provider,
+            "system_prompt_version": ACTIVE_PROMPT_VERSION,
+            "fallback_used": fallback_used,
+            "llm_calls": [call for call in calls if call is not None],
+        }
     return {
+        "status": "estimated",
         "estimation": render_estimation(estimate, request.applied_detail_level),
         "estimation_output_data": estimate,
         "output_format": request.output_format,

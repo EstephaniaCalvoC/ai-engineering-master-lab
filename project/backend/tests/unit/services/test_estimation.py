@@ -38,6 +38,7 @@ def test_generate_estimation_sends_prompt_to_adapter_and_returns_result(
     result = asyncio.run(estimation_service.generate_estimation(REQUEST))
 
     assert result == {
+        "status": "estimated",
         "estimation": render_estimation(sample_estimate(), DetailLevel.DETAILED),
         "estimation_output_data": sample_estimate(),
         "output_format": OutputFormat.NARRATIVE,

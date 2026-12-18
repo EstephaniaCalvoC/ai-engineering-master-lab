@@ -73,6 +73,13 @@ def _is_estimate(result) -> bool:
     if not isinstance(result, dict):
         return False
     estimate = result.get("estimation_output_data")
+    if result.get("status") == "out_of_scope":
+        # A message only: the backend sends no numbers for a description too vague to size
+        return (
+            isinstance(result.get("estimation"), str)
+            and result.get("source") in SOURCES
+            and estimate is None
+        )
     return (
         isinstance(result.get("estimation"), str)
         and result.get("source") in SOURCES

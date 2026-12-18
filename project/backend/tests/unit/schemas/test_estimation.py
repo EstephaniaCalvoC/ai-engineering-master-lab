@@ -74,6 +74,8 @@ def test_estimate_needs_at_least_one_phase():
             team=sample_estimate().team,
             duration=DurationRange(min_weeks=1, max_weeks=2),
             contingency=Contingency(percent=10, reason="Risks"),
+            confidence_pct=80,
+            confidence_reason="Clear",
         )
 
 

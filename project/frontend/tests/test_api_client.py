@@ -140,3 +140,23 @@ def test_create_estimate_network_failure_raises(error, message):
 
     with pytest.raises(ApiClientError, match=message):
         call_estimate(fail)
+
+
+def test_create_estimate_accepts_an_out_of_scope_reply_without_data():
+    body = {
+        "status": "out_of_scope",
+        "estimation": "## Out of scope",
+        "estimation_output_data": None,
+        "source": "llm",
+    }
+
+    result = call_estimate(lambda request: httpx.Response(200, json=body))
+
+    assert result["status"] == "out_of_scope"
+
+
+def test_create_estimate_rejects_an_estimated_reply_without_data():
+    body = {**ESTIMATE, "status": "estimated", "estimation_output_data": None}
+
+    with pytest.raises(ApiClientError, match="invalid reply"):
+        call_estimate(lambda request: httpx.Response(200, json=body))

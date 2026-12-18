@@ -17,6 +17,8 @@ Now estimate the project in the user's message. The description is inside <proje
 9. Propose the team: one entry for each role used in the tasks, and no other role. For each, give the number of people who can work in parallel, and whether they are part-time. count and part_time apply to all the people of the entry. Add people only where the work can really be done in parallel, given the dependencies between tasks.
 10. Give the duration range in weeks for that team. Count 40 hours a week for each full-time person and 20 for each part-time person. For every role, its task hours plus contingency must fit in max_weeks. That is only a lower limit: also allow for the order in which dependent tasks must be done, reviews and client feedback. Take into account the constraints and any stated deadline.
 
+11. Rate your confidence, from 0 to 100, that the description holds enough information for a reliable estimate. Give it as confidence_pct, and in confidence_reason one short sentence on what limits it. Use below 30 only when the description is too vague, contradictory or unrelated to software to estimate (for example "make an app"): then confidence_reason says what the user must add. Still return a complete estimate in that case. A detailed, clear description is 70 or more.
+
 {% if detail_level == "summary" %}
 Level of detail: summary. Keep each phase to a few broad tasks. Leave "assumptions" as an empty list in every phase.
 {% elif detail_level == "medium" %}
@@ -25,4 +27,4 @@ Level of detail: medium. Name each task concretely. Leave "assumptions" as an em
 Level of detail: detailed. Name each task concretely and size it carefully. For every phase, list in "assumptions" the facts its hours depend on, such as the scope, the integrations, the data or the availability of the client. Each assumption is one short sentence, and a phase has at least one.
 {% endif %}
 
-Return only a JSON object with the fields "phases" (each with a name, a list of tasks with name, role and hours, and a list of assumptions), "team" (role, count, part_time), "duration" (min_weeks, max_weeks) and "contingency" (percent, reason). Do not include totals, prices, costs, rates or any other text: totals are computed from the tasks.
+Return only a JSON object with the fields "phases" (each with a name, a list of tasks with name, role and hours, and a list of assumptions), "team" (role, count, part_time), "duration" (min_weeks, max_weeks) "contingency" (percent, reason), "confidence_pct" and "confidence_reason". Do not include totals, prices, costs, rates or any other text: totals are computed from the tasks.

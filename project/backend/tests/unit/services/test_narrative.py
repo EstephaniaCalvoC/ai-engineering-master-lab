@@ -61,6 +61,8 @@ def test_fractions_and_single_values_read_correctly():
         team=[TeamMember(role="Tech lead", count=1, part_time=False)],
         duration=DurationRange(min_weeks=1, max_weeks=1),
         contingency=Contingency(percent=50, reason="Unknowns"),
+        confidence_pct=80,
+        confidence_reason="Clear",
     )
 
     text = render_estimation(estimate, DetailLevel.SUMMARY)

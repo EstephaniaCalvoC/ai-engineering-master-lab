@@ -119,6 +119,17 @@ class EstimationOutputData(BaseModel):
     )
     duration: DurationRange = Field(description="Expected calendar duration")
     contingency: Contingency = Field(description="Buffer for risks and unknowns")
+    confidence_pct: int = Field(
+        ge=0,
+        le=100,
+        description="How confident you are that the description is enough for a "
+        "reliable estimate, from 0 to 100",
+    )
+    confidence_reason: str = Field(
+        min_length=1,
+        description="One short sentence: what limits the confidence, such as the "
+        "missing information. Below the out-of-scope limit, what the user must add",
+    )
 
     # The JSON schema sent to the model cannot express this rule, so the prompt states it
     @model_validator(mode="after")
@@ -154,10 +165,13 @@ class EstimationOutputData(BaseModel):
 
 
 class EstimationResponse(BaseModel):
+    # "out_of_scope": the description is too vague to estimate, so `estimation` holds a
+    # message and there is no structured data (app/guardrails/output.py)
+    status: Literal["estimated", "out_of_scope"] = "estimated"
     # The estimate as a narrative, at the applied detail level (app/services/narrative.py)
     estimation: str
-    # The same estimate as structured data
-    estimation_output_data: EstimationOutputData
+    # The same estimate as structured data. None when the status is "out_of_scope"
+    estimation_output_data: EstimationOutputData | None
     # Set by the backend from the request, to tell the client which view to show
     output_format: OutputFormat
     # The level of `estimation`: always detailed for formats other than narrative

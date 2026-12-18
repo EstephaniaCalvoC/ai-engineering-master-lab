@@ -343,7 +343,8 @@ Reply:
 | Field | Meaning |
 |-------|---------|
 | `estimation` | The estimate as Markdown text, at the applied detail level. |
-| `estimation_output_data` | The structured estimate: `phases` (each with `name`, `tasks` (`name`, `role`, `hours`), `hours` and `assumptions`), `team` (`role`, `count`, `part_time`), `duration` (`min_weeks`, `max_weeks`), `contingency` (`percent`, `reason`), and the totals `task_hours`, `contingency_hours` and `total_hours` (task hours plus contingency). |
+| `estimation_output_data` | The structured estimate, or `null` when `status` is `out_of_scope`: `phases` (each with `name`, `tasks` (`name`, `role`, `hours`), `hours` and `assumptions`), `team` (`role`, `count`, `part_time`), `duration` (`min_weeks`, `max_weeks`), `contingency` (`percent`, `reason`), `confidence_pct` and `confidence_reason`, and the totals `task_hours`, `contingency_hours` and `total_hours` (task hours plus contingency). |
+| `status` | `estimated`, or `out_of_scope` when the model's `confidence_pct` is below 30: the description is too vague, `estimation` is a message asking for more detail, and `estimation_output_data` is `null`. |
 | `output_format` | The format from the request. |
 | `detail_level` | The level of `estimation`. Always `detailed` unless the format is `narrative`. |
 | `source` | `llm` when the LLM answered, `cache` when the estimate was served from the cache. |

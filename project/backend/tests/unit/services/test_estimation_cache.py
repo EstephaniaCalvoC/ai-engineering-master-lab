@@ -239,3 +239,25 @@ def test_blocked_description_never_reaches_the_cache_or_the_llm(
 
     assert fake.calls == []
     assert store.data == {}
+
+
+def test_low_confidence_answer_is_out_of_scope_without_numbers(
+    estimation_service, store, monkeypatch
+):
+    vague = sample_estimate().model_copy(update={"confidence_pct": 10})
+    monkeypatch.setattr(estimation_service, "llm", FakeAdapter(reply=vague))
+
+    result = run(estimation_service, make_request())
+
+    assert result["status"] == "out_of_scope"
+    assert result["estimation_output_data"] is None
+    assert result["estimation"].startswith("## Out of scope")
+
+
+def test_confident_answer_is_estimated(estimation_service, store, monkeypatch):
+    monkeypatch.setattr(estimation_service, "llm", FakeAdapter(reply=sample_estimate()))
+
+    result = run(estimation_service, make_request())
+
+    assert result["status"] == "estimated"
+    assert result["estimation_output_data"] is not None

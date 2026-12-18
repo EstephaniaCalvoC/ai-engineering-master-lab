@@ -54,6 +54,8 @@ def sample_estimate() -> EstimationOutputData:
         ],
         duration=DurationRange(min_weeks=6, max_weeks=8),
         contingency=Contingency(percent=10, reason="Unknown integrations"),
+        confidence_pct=80,
+        confidence_reason="The description is clear",
     )
 
 

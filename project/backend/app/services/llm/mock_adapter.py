@@ -198,7 +198,12 @@ class MockAdapter(LLMAdapter):
             reason=f"[MOCK] {self._random.choice(CONTINGENCY_REASONS)}",
         )
         return EstimationOutputData(
-            phases=phases, team=team, duration=duration, contingency=contingency
+            phases=phases,
+            team=team,
+            duration=duration,
+            contingency=contingency,
+            confidence_pct=80,
+            confidence_reason="[MOCK] The description is clear enough",
         )
 
 
