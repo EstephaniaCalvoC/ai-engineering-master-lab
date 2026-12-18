@@ -84,7 +84,12 @@ fallback_llm = (
 )
 
 # Exact-match cache (D6, D7). None when REDIS_URL is empty, which turns the cache off
-cache: EstimateCache | None = build_estimate_cache(get_cache_settings())
+# The configured models are part of the key, so changing either one starts a clean cache
+MAIN_MODEL = llm.model
+FALLBACK_MODEL = fallback_llm.model if fallback_llm else None
+cache: EstimateCache | None = build_estimate_cache(
+    get_cache_settings(), main_model=MAIN_MODEL, fallback_model=FALLBACK_MODEL
+)
 
 # Loaded once at import, so a missing or invalid prompt template fails at startup
 check_prompt_version(ACTIVE_PROMPT_VERSION)
@@ -220,7 +225,12 @@ def log_served(request: EstimationRequest, result: dict) -> None:
     logger.info(
         "estimate_served",
         source=result["source"],
-        cache_key=short_cache_key(request, ACTIVE_PROMPT_VERSION),
+        cache_key=short_cache_key(
+            request,
+            ACTIVE_PROMPT_VERSION,
+            main_model=MAIN_MODEL,
+            fallback_model=FALLBACK_MODEL,
+        ),
         llm_calls=len(calls),
         # None when any call's cost is unknown, so an unknown cost is never shown as zero
         cost_usd=None if None in costs else round(sum(costs), 10),

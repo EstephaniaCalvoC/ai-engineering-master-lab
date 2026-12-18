@@ -28,7 +28,14 @@ def store(estimation_service, monkeypatch) -> FakeStore:
     # The service runs with a cache backed by a dict, and no fallback unless a test sets one
     fake_store = FakeStore()
     monkeypatch.setattr(
-        estimation_service, "cache", EstimateCache(fake_store, ttl_seconds=3600)
+        estimation_service,
+        "cache",
+        EstimateCache(
+            fake_store,
+            ttl_seconds=3600,
+            main_model=estimation_service.MAIN_MODEL,
+            fallback_model=estimation_service.FALLBACK_MODEL,
+        ),
     )
     monkeypatch.setattr(estimation_service, "fallback_llm", None)
     return fake_store
@@ -140,7 +147,14 @@ def test_entry_from_another_prompt_version_is_a_miss(
     old_entry = CachedEstimate(
         estimation_output_data=sample_estimate(), model="old-model", provider="old"
     )
-    store.data[cache_key(make_request(), "v0")] = old_entry.model_dump_json().encode()
+    store.data[
+        cache_key(
+            make_request(),
+            "v0",
+            main_model=estimation_service.MAIN_MODEL,
+            fallback_model=estimation_service.FALLBACK_MODEL,
+        )
+    ] = old_entry.model_dump_json().encode()
     fake = FakeAdapter(reply=sample_estimate())
     monkeypatch.setattr(estimation_service, "llm", fake)
 

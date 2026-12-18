@@ -28,6 +28,9 @@ def stored_estimate() -> CachedEstimate:
     )
 
 
+MODELS = {"main_model": "main-a", "fallback_model": "fallback-a"}
+
+
 @pytest.fixture
 def store() -> FakeStore:
     return FakeStore()
@@ -35,7 +38,9 @@ def store() -> FakeStore:
 
 @pytest.fixture
 def cache(store) -> EstimateCache:
-    return EstimateCache(store, ttl_seconds=3600)
+    return EstimateCache(
+        store, ttl_seconds=3600, main_model="main-a", fallback_model="fallback-a"
+    )
 
 
 def test_miss_returns_none(cache):
@@ -67,7 +72,7 @@ def test_key_has_the_prefix_and_no_description_text(store, cache):
 
 
 def test_same_request_gives_the_same_key():
-    assert cache_key(request(), "v1") == cache_key(request(), "v1")
+    assert cache_key(request(), "v1", **MODELS) == cache_key(request(), "v1", **MODELS)
 
 
 @pytest.mark.parametrize(
@@ -78,27 +83,43 @@ def test_same_request_gives_the_same_key():
     ],
 )
 def test_fields_that_shape_the_answer_change_the_key(changed):
-    assert cache_key(request(), "v1") != cache_key(request(**changed), "v1")
+    assert cache_key(request(), "v1", **MODELS) != cache_key(
+        request(**changed), "v1", **MODELS
+    )
 
 
 def test_prompt_version_changes_the_key():
-    assert cache_key(request(), "v1") != cache_key(request(), "v2")
+    assert cache_key(request(), "v1", **MODELS) != cache_key(request(), "v2", **MODELS)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"main_model": "main-b"},
+        {"fallback_model": "fallback-b"},
+        {"fallback_model": None},
+    ],
+)
+def test_configured_models_change_the_key(changed):
+    assert cache_key(request(), "v1", **MODELS) != cache_key(
+        request(), "v1", **{**MODELS, **changed}
+    )
 
 
 def test_output_format_and_detail_level_do_not_change_the_key():
-    base = cache_key(request(), "v1")
+    base = cache_key(request(), "v1", **MODELS)
 
-    assert cache_key(request(output_format="phases_table"), "v1") == base
-    assert cache_key(request(output_format="line_items"), "v1") == base
-    assert cache_key(request(detail_level="summary"), "v1") == base
+    assert cache_key(request(output_format="phases_table"), "v1", **MODELS) == base
+    assert cache_key(request(output_format="line_items"), "v1", **MODELS) == base
+    assert cache_key(request(detail_level="summary"), "v1", **MODELS) == base
 
 
 def test_schema_hash_changes_the_key(monkeypatch):
-    before = cache_key(request(), "v1")
+    before = cache_key(request(), "v1", **MODELS)
 
     monkeypatch.setattr(cache_module, "RESPONSE_SCHEMA_HASH", "another-schema")
 
-    assert cache_key(request(), "v1") != before
+    assert cache_key(request(), "v1", **MODELS) != before
 
 
 def test_stored_value_holds_the_estimate_and_its_provider_only(cache, store):
@@ -119,21 +140,21 @@ def test_invalid_stored_entry_raises_on_read(cache, store):
     entry["estimation_output_data"]["team"] = [
         {"role": "Data engineer", "count": 1, "part_time": False}
     ]
-    store.data[cache_key(request(), "v1")] = json.dumps(entry).encode()
+    store.data[cache_key(request(), "v1", **MODELS)] = json.dumps(entry).encode()
 
     with pytest.raises(ValidationError):
         cache.get(request(), "v1")
 
 
 def test_garbage_stored_entry_raises_on_read(cache, store):
-    store.data[cache_key(request(), "v1")] = b"not json"
+    store.data[cache_key(request(), "v1", **MODELS)] = b"not json"
 
     with pytest.raises(ValidationError):
         cache.get(request(), "v1")
 
 
 def test_build_returns_none_when_redis_url_is_empty():
-    assert build_estimate_cache(CacheSettings()) is None
+    assert build_estimate_cache(CacheSettings(), **MODELS) is None
 
 
 def test_build_does_not_connect_to_an_unreachable_redis():
@@ -141,7 +162,7 @@ def test_build_does_not_connect_to_an_unreachable_redis():
     # client connects on its first command.
     settings = CacheSettings(REDIS_URL="redis://127.0.0.1:1/0", CACHE_TTL_SECONDS=60)
 
-    built = build_estimate_cache(settings)
+    built = build_estimate_cache(settings, **MODELS)
 
     assert isinstance(built, EstimateCache)
 

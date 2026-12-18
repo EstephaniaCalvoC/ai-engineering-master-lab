@@ -27,7 +27,14 @@ def run(service, request: EstimationRequest) -> dict:
 def cached(estimation_service, monkeypatch) -> FakeStore:
     store = FakeStore()
     monkeypatch.setattr(
-        estimation_service, "cache", EstimateCache(store, ttl_seconds=3600)
+        estimation_service,
+        "cache",
+        EstimateCache(
+            store,
+            ttl_seconds=3600,
+            main_model=estimation_service.MAIN_MODEL,
+            fallback_model=estimation_service.FALLBACK_MODEL,
+        ),
     )
     monkeypatch.setattr(estimation_service, "fallback_llm", None)
     return store
@@ -43,7 +50,12 @@ def test_llm_answer_logs_one_served_event(
 
     [event] = events_named(caplog, "estimate_served")
     assert event["source"] == "llm"
-    assert event["cache_key"] == short_cache_key(make_request(), ACTIVE_PROMPT_VERSION)
+    assert event["cache_key"] == short_cache_key(
+        make_request(),
+        ACTIVE_PROMPT_VERSION,
+        main_model=estimation_service.MAIN_MODEL,
+        fallback_model=estimation_service.FALLBACK_MODEL,
+    )
     assert len(event["cache_key"]) == 12
     assert event["prompt_version"] == ACTIVE_PROMPT_VERSION
     assert event["fallback_used"] is False

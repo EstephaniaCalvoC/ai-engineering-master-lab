@@ -20,7 +20,16 @@ def test_second_identical_request_is_served_from_the_cache_over_http(
     from app.main import app
 
     fake = FakeAdapter(reply=sample_estimate())
-    monkeypatch.setattr(service, "cache", EstimateCache(FakeStore(), ttl_seconds=3600))
+    monkeypatch.setattr(
+        service,
+        "cache",
+        EstimateCache(
+            FakeStore(),
+            ttl_seconds=3600,
+            main_model=service.MAIN_MODEL,
+            fallback_model=service.FALLBACK_MODEL,
+        ),
+    )
     monkeypatch.setattr(service, "fallback_llm", None)
     monkeypatch.setattr(service, "llm", fake)
     client = TestClient(app, headers=auth_headers)

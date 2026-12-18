@@ -48,7 +48,16 @@ def run(service, request: EstimationRequest) -> dict:
 
 
 def use_cache(service, monkeypatch, store) -> None:
-    monkeypatch.setattr(service, "cache", EstimateCache(store, ttl_seconds=3600))
+    monkeypatch.setattr(
+        service,
+        "cache",
+        EstimateCache(
+            store,
+            ttl_seconds=3600,
+            main_model=service.MAIN_MODEL,
+            fallback_model=service.FALLBACK_MODEL,
+        ),
+    )
     monkeypatch.setattr(service, "fallback_llm", None)
 
 
@@ -98,9 +107,14 @@ def test_invalid_entry_is_a_miss_and_the_next_answer_overwrites_it(
     estimation_service, monkeypatch, caplog
 ):
     store = FakeStore()
-    store.data[cache_key(make_request(), ACTIVE_PROMPT_VERSION)] = (
-        b'{"not": "an estimate"}'
-    )
+    store.data[
+        cache_key(
+            make_request(),
+            ACTIVE_PROMPT_VERSION,
+            main_model=estimation_service.MAIN_MODEL,
+            fallback_model=estimation_service.FALLBACK_MODEL,
+        )
+    ] = b'{"not": "an estimate"}'
     use_cache(estimation_service, monkeypatch, store)
     fake = FakeAdapter(reply=sample_estimate())
     monkeypatch.setattr(estimation_service, "llm", fake)
@@ -123,7 +137,9 @@ def test_client_gives_up_on_an_unresponsive_redis_after_a_short_timeout():
     # Without timeouts, a Redis that accepts connections but never answers would hold the
     # request for as long as the OS allows
     built = build_estimate_cache(
-        CacheSettings(REDIS_URL="redis://127.0.0.1:1/0", CACHE_TTL_SECONDS=60)
+        CacheSettings(REDIS_URL="redis://127.0.0.1:1/0", CACHE_TTL_SECONDS=60),
+        main_model="main-a",
+        fallback_model="fallback-a",
     )
 
     kwargs = built._store.connection_pool.connection_kwargs
