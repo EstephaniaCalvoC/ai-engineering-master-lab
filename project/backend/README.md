@@ -55,7 +55,8 @@ backend/
 │   ├── middleware/              ← request_context.py: request ID and request log
 │   ├── observability/           ← spans.py: the app's own trace spans
 │   ├── routers/
-│   │   └── estimation.py        ← POST /api/v1/estimate
+│   │   ├── estimation.py        ← POST /api/v1/estimate
+│   │   └── sessions.py          ← POST /api/v1/sessions
 │   ├── prompts/
 │   │   ├── loader.py            ← ACTIVE_PROMPT_VERSION, cached load and render
 │   │   └── estimation/
@@ -65,6 +66,7 @@ backend/
 │   ├── services/
 │   │   ├── estimation.py        ← The estimate flow: cache, LLM, fallback, logs
 │   │   ├── estimate_cache.py    ← Exact-match cache over Redis (key, TTL, validation)
+│   │   ├── sessions.py          ← Conversation sessions: history window and project metadata
 │   │   ├── narrative.py         ← The estimate as text, at the requested level
 │   │   └── llm/                 ← Provider adapters behind one interface
 │   │       ├── base.py          ← LLMAdapter and LLMResult
@@ -328,6 +330,7 @@ The frontend must use the same value. To change the key, update both and restart
 | Method | Path | Description |
 |--------|------|-------------|
 | `POST` | `/api/v1/estimate` | Creates the estimate of a project. See [Estimate request and reply](#estimate-request-and-reply). |
+| `POST` | `/api/v1/sessions` | Creates an empty conversation session and returns `{"session_id": "<uuid4>"}`. The session lives in the process memory, so a restart loses it. |
 | `GET` | `/health` | Health check. Returns `200 OK` with `{"status": "healthy"}` when the server is running. |
 
 ### Estimate request and reply

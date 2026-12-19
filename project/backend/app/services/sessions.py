@@ -17,9 +17,12 @@ learn the pattern, and it is out of scope for this phase.
 import asyncio
 import uuid
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
+
+from app.config import get_service_settings
 
 # One turn is a user message plus the assistant reply
 DEFAULT_MAX_TURNS = 6
@@ -115,3 +118,10 @@ class SessionStore:
 
     def get(self, session_id: str) -> Session | None:
         return self._sessions.get(session_id)
+
+
+@lru_cache
+def get_session_store() -> SessionStore:
+    """The one store of the process, built on first use so that importing this module
+    does not read the settings. Tests call `cache_clear()` to start from an empty store."""
+    return SessionStore(max_turns=get_service_settings().MAX_TURNS)

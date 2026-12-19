@@ -44,7 +44,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 ### Endpoints
 
-- [ ] **S5-003-B** `POST /api/v1/sessions` returns `{"session_id": "<uuid4>"}`. Same API-key protection as the other routes.
+- [x] **S5-003-B** `POST /api/v1/sessions` returns `{"session_id": "<uuid4>"}`. Same API-key protection as the other routes.
 - [ ] **S5-004-B** `POST /api/v1/sessions/{session_id}/estimate`, `multipart/form-data`: `transcript` (string, same length limits as `description`), `attachments` (optional `list[UploadFile]`) and the optional fields of D5. Returns the existing `EstimationResponse`. Unknown session: 404 (D8). Keep the error mapping of the current router (400 guardrail, 429, 503, 502).
 - [ ] **S5-005-B** Service function for the session turn: read session, render prompt (D6), call the LLM with history + new user message through the existing adapters, fallback and output guardrails (D3: no cache), then append the turn to the history and update metadata. Do not save the turn if the call fails or the reply is invalid.
 - [ ] **S5-006-B** Log one event per session turn: request ID, a short session id, turn count, history length after trimming, attachment count and metadata updated yes/no. No transcript, attachment text or reply text.

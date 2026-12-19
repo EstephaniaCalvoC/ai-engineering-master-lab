@@ -16,7 +16,7 @@ logger = get_logger(__name__)
 # since app.services.estimation instantiates the LLM client at import time.
 configure_tracing()
 
-from app.routers import estimation
+from app.routers import estimation, sessions
 
 
 @asynccontextmanager
@@ -39,6 +39,7 @@ app = FastAPI(
 app.add_middleware(RequestContextMiddleware)
 
 app.include_router(estimation.router)
+app.include_router(sessions.router)
 
 
 @app.get("/health")
