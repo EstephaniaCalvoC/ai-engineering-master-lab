@@ -1,0 +1,18 @@
+<known_metadata>
+{% if known.project_name %}
+project_name: {{ known.project_name }}
+{% endif %}
+{% if known.assumed_team_size %}
+assumed_team_size: {{ known.assumed_team_size }}
+{% endif %}
+{% if known.mentioned_technologies %}
+mentioned_technologies: {{ known.mentioned_technologies | join(", ") }}
+{% endif %}
+{% if known.agreed_scope %}
+agreed_scope: {{ known.agreed_scope }}
+{% endif %}
+</known_metadata>
+
+<user_message>
+{{ user_message }}
+</user_message>

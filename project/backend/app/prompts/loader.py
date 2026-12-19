@@ -7,16 +7,21 @@ from app.schemas.estimation import DetailLevel, EstimationRequest
 from app.services.sessions import ProjectMetadata
 
 PROMPTS_DIR = Path(__file__).parent / "estimation"
+METADATA_PROMPTS_DIR = Path(__file__).parent / "metadata_extraction"
 
 # Version used for live estimates. A folder is never edited once released: a change is a new
 # folder.
 ACTIVE_PROMPT_VERSION = "v1"
 
+# Version of the metadata extractor prompt. It evolves apart from the estimation prompt (D6).
+ACTIVE_METADATA_PROMPT_VERSION = "v1"
+
 
 @lru_cache(maxsize=16)
-def _load(version: str) -> tuple[Template, Template]:
-    """Compile the templates of one version. Raises if the version or a file is missing."""
-    folder = PROMPTS_DIR / version
+def _load(version: str, root: Path = PROMPTS_DIR) -> tuple[Template, Template]:
+    """Compile the system and user templates of one version of a prompt family (the
+    estimation prompt by default). Raises if the version or a file is missing."""
+    folder = root / version
     if not folder.is_dir():
         raise FileNotFoundError(f"Prompt version not found: {folder}")
     env = Environment(
@@ -35,6 +40,26 @@ def _load(version: str) -> tuple[Template, Template]:
 def check_prompt_version(version: str = ACTIVE_PROMPT_VERSION) -> None:
     """Load a version, to fail at startup instead of on the first request."""
     _load(version)
+
+
+def check_metadata_prompt_version(
+    version: str = ACTIVE_METADATA_PROMPT_VERSION,
+) -> None:
+    """Load a version of the metadata extractor prompt, to fail at startup."""
+    _load(version, METADATA_PROMPTS_DIR)
+
+
+def render_metadata_prompt(
+    known: ProjectMetadata,
+    user_message: str,
+    version: str = ACTIVE_METADATA_PROMPT_VERSION,
+) -> tuple[str, str]:
+    """Return the (system, user) prompts of the metadata extractor."""
+    system, user = _load(version, METADATA_PROMPTS_DIR)
+    return (
+        system.render().strip(),
+        user.render(known=known, user_message=user_message).strip(),
+    )
 
 
 def render_estimation_prompt(

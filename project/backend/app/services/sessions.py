@@ -39,13 +39,31 @@ class ProjectMetadata(BaseModel):
     Every field is optional: the first turn of a session knows nothing yet.
     """
 
-    project_name: str | None = None
-    assumed_team_size: int | None = Field(default=None, ge=1)
-    mentioned_technologies: list[str] = Field(default_factory=list)
-    agreed_scope: str | None = None
+    # The metadata goes into the system prompt of every turn, so each field has a ceiling:
+    # a long or hostile value from the extractor cannot grow the prompt without limit.
+    project_name: str | None = Field(default=None, max_length=100)
+    assumed_team_size: int | None = Field(default=None, ge=1, le=1000)
+    mentioned_technologies: list[str] = Field(default_factory=list, max_length=30)
+    agreed_scope: str | None = Field(default=None, max_length=1000)
 
     def is_empty(self) -> bool:
         return not self.model_dump(exclude_defaults=True)
+
+    def merge(self, new: "ProjectMetadata") -> "ProjectMetadata":
+        """Return the metadata after a turn. A new non-empty value overwrites the old one,
+        an empty one keeps it, and the technologies are united without duplicates (the
+        comparison ignores case, and the first spelling is kept)."""
+        technologies: dict[str, str] = {}
+        for name in [*self.mentioned_technologies, *new.mentioned_technologies]:
+            name = name.strip()
+            if name:
+                technologies.setdefault(name.casefold(), name)
+        return ProjectMetadata(
+            project_name=(new.project_name or "").strip() or self.project_name,
+            assumed_team_size=new.assumed_team_size or self.assumed_team_size,
+            mentioned_technologies=list(technologies.values())[:30],
+            agreed_scope=(new.agreed_scope or "").strip() or self.agreed_scope,
+        )
 
 
 class ConversationHistory:
