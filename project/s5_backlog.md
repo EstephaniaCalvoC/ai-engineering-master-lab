@@ -72,13 +72,13 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [x] **S5-016-B** Integration test with `httpx.AsyncClient` and a fake LLM: two chained requests, and `project_metadata` is updated after each.
 - [x] **S5-017-B** Integration test with an attached PDF: a field of the output changes when the attachment is added (the fake LLM reacts to the attachment marker in the prompt, and the test also asserts the separator reached the prompt).
 - [x] **S5-018-B** Integration test: 8 turns in the same session, and the messages sent to the LLM never contain more than `MAX_TURNS` pairs.
-- [ ] **S5-019-F** Frontend tests for the new `api_client` calls and the metadata panel helper.
+- [x] **S5-019-F** Frontend tests for the new `api_client` calls and the metadata panel helper.
 
 ### Infrastructure and docs
 
-- [ ] **S5-020-I** Update the backend and frontend READMEs: how to run, how to test, **which attachment path was chosen and why** (D1), **how `project_metadata` is extracted and why** (D2), the new endpoints, and the new settings in `.env.example`.
-- [ ] **S5-021-I** Update the Postman collection with the two endpoints (a multipart request).
-- [ ] **S5-022-I** `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` pass in `backend/` and `frontend/`, and CI is green.
+- [x] **S5-020-I** Update the backend and frontend READMEs: how to run, how to test, **which attachment path was chosen and why** (D1), **how `project_metadata` is extracted and why** (D2), the new endpoints, and the new settings in `.env.example`.
+- [x] **S5-021-I** Update the Postman collection with the two endpoints (a multipart request).
+- [ ] **S5-022-I** `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` pass in `backend/` and `frontend/`, and CI is green. (Local checks pass in both projects as of 2026-12-19. Still to confirm: CI green after the push.)
 - [ ] **S5-023-I** Push `session_05` and send the link to Lia (lia@lidr.co or WhatsApp) before the deadline (D10). Optional screenshot or GIF of three turns with the metadata panel visible.
 
 ## Done criteria (from the exercise, mapped)

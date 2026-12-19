@@ -7,8 +7,9 @@ A Streamlit app for the software estimator: describe a project, get an estimate 
 ## What this version does
 
 - **Home:** a **New estimation** button opens the form.
-- **Form:** the output format is chosen above the form: phases table, line items or narrative. Inside the form are the project description (20 to 2000 characters), the project type, and, for the narrative only, the detail level. **Generate estimate** sends them to `POST /api/v1/estimate`. A description that is too short is not sent. Errors from the backend, such as a validation error or a rejected key, are shown on the form, which stays open so you can correct it. **Back** returns to the home page.
-- **Estimate:** the page starts with the answers you sent: a tag each for the project type and the output format, the detail level too for the narrative, and the description as a quote. Then the view for the chosen format:
+- **Conversation:** when the page loads, the app opens a conversation with the backend (`POST /api/v1/sessions`) and keeps its `session_id` for this browser tab. Each estimate you ask for is the next turn of that conversation, so the backend remembers the project, and "now add payments" changes the same project. If the backend cannot be reached, a warning is shown, sending is blocked, and the app tries again on the next run. If the backend forgot the conversation (for example after a restart), the app says so and opens a new one: send your message again.
+- **Form:** the output format is chosen above the form: phases table, line items or narrative. Inside the form are the transcript (20 to 2000 characters), optional attachments, the project type, and, for the narrative only, the detail level. **Attachments** accepts PDF and Word (`.docx`) files, several at a time. Their text is added to the transcript by the backend. **Generate estimate** sends them to `POST /api/v1/sessions/{session_id}/estimate`. A transcript that is too short is not sent. Errors from the backend, such as a validation error, a rejected key or a bad file (the message names it), are shown on the form, which stays open so you can correct it. **Back** returns to the home page.
+- **Estimate:** the page starts with **What we know about the project**: blue tags for the project name, the team size and each technology, and the agreed scope as a line. The backend infers them from what you wrote across the conversation, and they update each turn. They are not shown until something is known. These are different from the metadata of the sidebar, which is about the LLM calls. Then come the answers you sent: a tag each for the project type and the output format, the detail level too for the narrative, the transcript as a quote and the names of the attached files. Then the view for the chosen format:
   - **Phases table:** one row per phase, with its number of tasks and its hours.
   - **Line items:** one row per task, with its phase, role and hours.
   - **Narrative:** the backend's text, at the detail level you chose.
@@ -23,14 +24,15 @@ A Streamlit app for the software estimator: describe a project, get an estimate 
   - **Price:** labor (hours × rate), contingency (that percentage of labor), other costs and total. While a role has no rate, labor, contingency and total show as incomplete. A missing rate is never counted as 0.
 
   You set every price. The model suggests none, and your rates and costs are never sent to the backend.
-- **New estimation**, on either page, discards the estimate and every edit, without asking first. The output format you chose stays selected.
+- **New estimation**, on either page, discards the estimate and every edit, without asking first. The output format you chose stays selected. The conversation continues, so the next estimate is its next turn and the project tags stay.
+- **New conversation** starts over: it discards the estimate, your edits, the transcript, the attachments and the project tags, and opens a new conversation in the backend, with no history. It appears on the form and on both estimate pages once the conversation has at least one saved turn.
 - **Show metadata**, on either page, opens a sidebar with the **Estimation step**: its totals, then one section per estimate with its source (`LLM`, or `Cache` when the backend served it from its cache), prompt version, model, provider and LLM calls.
   - A cache hit makes no LLM call, so its section says so and its totals are zero.
   - `—` means unknown, not zero. A total that leaves out unknown values says how many, such as `(+ 1 unknown)`. The mock has no prices, so a dry run shows no cost.
   - Estimates that fail completely are not listed, so the totals can be lower than what you are billed. The backend logs and traces have every call.
   - The button is disabled while a call runs, because clicking it would interrupt the call. On desktop it is the only way to show or hide the sidebar.
 - **Download .md**, on the editable estimate, saves the edited estimate, in the same sections as the editor. It does not include the narrative or the assumptions. It is disabled while a field is invalid, and the problems are listed. A missing rate doesn't disable it: the file says the price is incomplete. The file shows your hourly rates, so check it before sharing it.
-- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first. Nothing is saved on the backend.
+- Keeps everything on screen for the browser session. Reloading the page clears it, including your edits, rates and costs, so download the file first. Your rates and costs are never saved on the backend. The conversation itself is kept in the backend's memory only, so a reload or a backend restart loses it.
 
 ## Run
 
@@ -72,4 +74,4 @@ uv run ruff check
 uv run ruff format --check
 ```
 
-The tests cover the API client, the metadata, the estimate rules and the app's screens. The app tests run the script with Streamlit's `AppTest` and a fake backend, so they need no running backend.
+The tests cover the API client (including the session calls and multipart uploads), the metadata, the estimate rules and the app's screens (the conversation, the uploader, the project tags and "New conversation"). The app tests run the script with Streamlit's `AppTest` and a fake backend, so they need no running backend.

@@ -1,7 +1,7 @@
 {
     "info": {
         "name": "Estimator CAG",
-        "description": "Calls the /estimate endpoint of the estimator service. Start the server first (VS Code debug config 'Estimator: debug /estimate').",
+        "description": "Calls the estimator service. 'Estimate project' calls /estimate. 'Create session' opens a conversation and saves its id in the session_id variable, and 'Estimate in session' sends a turn to it as multipart/form-data, with optional PDF or Word attachments. Start the server first (VS Code debug config 'Estimator: debug /estimate').",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
     },
     "variable": [
@@ -11,6 +11,10 @@
         },
         {
             "key": "api_key",
+            "value": ""
+        },
+        {
+            "key": "session_id",
             "value": ""
         }
     ],
@@ -46,6 +50,102 @@
                     "path": [
                         "api",
                         "v1",
+                        "estimate"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "Create session",
+            "event": [
+                {
+                    "listen": "test",
+                    "script": {
+                        "type": "text/javascript",
+                        "exec": [
+                            "pm.test('201 with a session_id', function () {",
+                            "    pm.response.to.have.status(201);",
+                            "    const id = pm.response.json().session_id;",
+                            "    pm.expect(id).to.be.a('string');",
+                            "    pm.collectionVariables.set('session_id', id);",
+                            "});"
+                        ]
+                    }
+                }
+            ],
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "X-API-Key",
+                        "value": "{{api_key}}"
+                    }
+                ],
+                "url": {
+                    "raw": "{{base_url}}/api/v1/sessions",
+                    "host": [
+                        "{{base_url}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "sessions"
+                    ]
+                }
+            }
+        },
+        {
+            "name": "Estimate in session",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "X-API-Key",
+                        "value": "{{api_key}}"
+                    }
+                ],
+                "body": {
+                    "mode": "formdata",
+                    "formdata": [
+                        {
+                            "key": "transcript",
+                            "value": "Client (Laura): We run three bakeries and want a web app where each store can see its inventory, log waste and reorder from suppliers. Dev lead (Marco): We will build it with React and Node.js, with a team of three.",
+                            "type": "text"
+                        },
+                        {
+                            "key": "project_type",
+                            "value": "web_saas",
+                            "type": "text"
+                        },
+                        {
+                            "key": "detail_level",
+                            "value": "detailed",
+                            "type": "text"
+                        },
+                        {
+                            "key": "output_format",
+                            "value": "narrative",
+                            "type": "text"
+                        },
+                        {
+                            "key": "attachments",
+                            "type": "file",
+                            "src": [],
+                            "disabled": true,
+                            "description": "Optional PDF or Word (.docx) files. Choose a file and enable this row. Add more rows named attachments for more files."
+                        }
+                    ]
+                },
+                "url": {
+                    "raw": "{{base_url}}/api/v1/sessions/{{session_id}}/estimate",
+                    "host": [
+                        "{{base_url}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "sessions",
+                        "{{session_id}}",
                         "estimate"
                     ]
                 }
