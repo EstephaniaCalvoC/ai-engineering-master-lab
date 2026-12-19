@@ -42,6 +42,10 @@ class ServiceSettings(BaseSettings):
     # Number of automatic retries on transient provider errors (429, 5xx, timeouts).
     LLM_MAX_RETRIES: int = Field(default=2, ge=0)
 
+    # Turns (a user message plus the assistant reply) kept in each session's history.
+    # Older turns are dropped; the project metadata is not affected.
+    MAX_TURNS: int = Field(default=6, ge=1)
+
     # JSON file with the price of each allowed model, read again when it changes
     MODEL_PRICES_FILE: Path = DEFAULT_PRICES_FILE
 

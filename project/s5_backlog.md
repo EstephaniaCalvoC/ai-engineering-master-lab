@@ -39,8 +39,8 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 ### Session state
 
-- [ ] **S5-001-B** Create `app/services/sessions.py` with `ProjectMetadata` (Pydantic: `project_name`, `assumed_team_size`, `mentioned_technologies`, `agreed_scope`), `ConversationHistory` (bounded, sliding window, discards the oldest pairs, `MAX_TURNS` setting, default 6; D7) and `Session`. A `SessionStore` holds them in an in-process dict by `session_id`. Docstrings explain why the volatility is accepted (no database, lost on restart).
-- [ ] **S5-002-B** `ConversationHistory.to_messages_list(system_prompt)` returns the array for the LLM, with the system prompt first and always present. The system prompt is regenerated each call from the current `project_metadata` (S5-008-B).
+- [x] **S5-001-B** Create `app/services/sessions.py` with `ProjectMetadata` (Pydantic: `project_name`, `assumed_team_size`, `mentioned_technologies`, `agreed_scope`), `ConversationHistory` (bounded, sliding window, discards the oldest pairs, `MAX_TURNS` setting, default 6; D7) and `Session`. A `SessionStore` holds them in an in-process dict by `session_id`. Docstrings explain why the volatility is accepted (no database, lost on restart).
+- [x] **S5-002-B** `ConversationHistory.to_messages_list(system_prompt)` returns the array for the LLM, with the system prompt first and always present. The system prompt is regenerated each call from the current `project_metadata` (S5-008-B).
 
 ### Endpoints
 
