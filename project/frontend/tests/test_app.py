@@ -75,6 +75,17 @@ def backend(monkeypatch):
     fake.calls = []
     fake.reply = make_reply()
     fake.error = None
+    fake.session_calls = 0
+    fake.session_error = None
+    fake.session_id = "11111111-2222-4333-8444-555555555555"
+
+    def create_session(base_url, **kwargs):
+        fake.session_calls += 1
+        if fake.session_error is not None:
+            raise fake.session_error
+        return fake.session_id
+
+    monkeypatch.setattr(api_client, "create_session", create_session)
 
     def create_estimate(base_url, **kwargs):
         fake.calls.append(kwargs)
@@ -427,3 +438,34 @@ def test_description_is_shown_as_typed_in_a_quote(backend):
 
     assert any(m.value.startswith("> ") and "reminders" in m.value for m in at.markdown)
     assert not any("<em>" in m.value for m in at.markdown)
+
+
+def test_session_is_created_once_on_page_load_and_kept(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    assert at.session_state["session_id"] == backend.session_id
+    assert backend.session_calls == 1
+
+    open_form(at)
+    submit(at)
+
+    # Reruns and screen changes do not open another conversation
+    assert backend.session_calls == 1
+    assert at.session_state["session_id"] == backend.session_id
+
+
+def test_session_failure_is_shown_and_retried_on_the_next_run(backend):
+    backend.session_error = ApiClientError(
+        "Could not reach the backend at http://test."
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    assert at.session_state["session_id"] is None
+    assert any("Could not start a conversation" in w.value for w in at.warning)
+    assert not at.exception
+
+    backend.session_error = None
+    at.run()
+
+    assert at.session_state["session_id"] == backend.session_id
+    assert not at.warning

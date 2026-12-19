@@ -9,7 +9,7 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from api_client import ApiClientError, create_estimate
+from api_client import ApiClientError, create_estimate, create_session
 from estimate import (
     DETAIL_LEVELS,
     OUTPUT_FORMATS,
@@ -116,6 +116,10 @@ st.session_state.setdefault("estimate_notice", None)
 # One entry for each estimate the backend served, for the metadata panel
 st.session_state.setdefault("llm_history", [])
 st.session_state.setdefault("show_metadata", False)
+# The backend conversation of this browser tab (S5-010-F). It is not an estimate key:
+# "New estimation" keeps it, and only "New conversation" replaces it.
+st.session_state.setdefault("session_id", None)
+st.session_state.setdefault("session_error", None)
 
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
 # and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
@@ -132,6 +136,31 @@ if not (
         "restart the app."
     )
     st.stop()
+
+
+def ensure_session() -> None:
+    """Open the backend session once per browser tab, when the page loads.
+
+    A failure is kept in `session_error` and the page still works, so the user sees why
+    there is no conversation. The next run tries again.
+    """
+    if st.session_state.session_id is not None:
+        return
+    try:
+        st.session_state.session_id = create_session(
+            API_BASE_URL, api_key=BACKEND_API_KEY
+        )
+        st.session_state.session_error = None
+    except ApiClientError as exc:
+        st.session_state.session_error = str(exc)
+
+
+ensure_session()
+if st.session_state.session_error:
+    st.warning(
+        f"Could not start a conversation. {st.session_state.session_error}",
+        icon=":material/warning:",
+    )
 
 
 def go_home() -> None:

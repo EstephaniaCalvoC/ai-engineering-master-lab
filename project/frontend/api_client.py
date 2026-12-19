@@ -1,8 +1,11 @@
 """HTTP client for the backend. No Streamlit code, so it can be tested alone."""
 
+from urllib.parse import quote
+
 import httpx
 
 ESTIMATE_PATH = "/api/v1/estimate"
+SESSIONS_PATH = "/api/v1/sessions"
 API_KEY_HEADER = "X-API-Key"
 UNAUTHORIZED_MESSAGE = (
     "The backend rejected the app's API key. "
@@ -11,6 +14,10 @@ UNAUTHORIZED_MESSAGE = (
 # The estimate arrives in one piece, so the read timeout covers the whole generation,
 # including the backend's retries and fallback
 ESTIMATE_TIMEOUT = httpx.Timeout(10.0, read=300.0)
+# Short calls: creating a session makes no LLM call
+SESSION_TIMEOUT = httpx.Timeout(10.0)
+# The code of the error for an id the backend does not know, so the app can open a new session
+SESSION_NOT_FOUND = "session_not_found"
 # Where the backend says the estimate came from (S4-009, S4-012)
 SOURCES = ("llm", "cache", "semantic_cache")
 
@@ -22,6 +29,43 @@ class ApiClientError(Exception):
         super().__init__(message)
         # The backend's error code, such as string_too_short, when it sent one
         self.code = code
+
+
+def _call(
+    base_url: str,
+    *,
+    path: str,
+    api_key: str,
+    transport: httpx.BaseTransport | None,
+    timeout: httpx.Timeout,
+    is_valid,
+    **request_args,
+) -> dict:
+    """POST to the backend and return the JSON reply. Raises ApiClientError for a failed
+    call, an unreachable backend, or a reply that `is_valid` rejects."""
+    try:
+        with httpx.Client(
+            base_url=base_url,
+            headers={API_KEY_HEADER: api_key},
+            timeout=timeout,
+            transport=transport,
+        ) as client:
+            response = client.post(path, **request_args)
+        if response.status_code == httpx.codes.UNAUTHORIZED:
+            raise ApiClientError(UNAUTHORIZED_MESSAGE, "unauthorized")
+        if response.is_error:
+            raise _http_error(response)
+        result = response.json()
+        # Checked here, so the app never gets a reply it cannot show
+        if not is_valid(result):
+            raise ValueError("unexpected reply shape")
+    except httpx.TimeoutException as exc:
+        raise ApiClientError("The backend took too long to answer.") from exc
+    except httpx.HTTPError as exc:
+        raise ApiClientError(f"Could not reach the backend at {base_url}.") from exc
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise ApiClientError("The backend sent an invalid reply.") from exc
+    return result
 
 
 def create_estimate(
@@ -44,29 +88,78 @@ def create_estimate(
         "detail_level": detail_level,
         "output_format": output_format,
     }
-    try:
-        with httpx.Client(
-            base_url=base_url,
-            headers={API_KEY_HEADER: api_key},
-            timeout=ESTIMATE_TIMEOUT,
-            transport=transport,
-        ) as client:
-            response = client.post(ESTIMATE_PATH, json=body)
-        if response.status_code == httpx.codes.UNAUTHORIZED:
-            raise ApiClientError(UNAUTHORIZED_MESSAGE, "unauthorized")
-        if response.is_error:
-            raise _http_error(response)
-        result = response.json()
-        # Checked here, so the app never gets a reply it cannot show
-        if not _is_estimate(result):
-            raise ValueError("unexpected estimate shape")
-    except httpx.TimeoutException as exc:
-        raise ApiClientError("The backend took too long to answer.") from exc
-    except httpx.HTTPError as exc:
-        raise ApiClientError(f"Could not reach the backend at {base_url}.") from exc
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise ApiClientError("The backend sent an invalid reply.") from exc
-    return result
+    return _call(
+        base_url,
+        path=ESTIMATE_PATH,
+        api_key=api_key,
+        transport=transport,
+        timeout=ESTIMATE_TIMEOUT,
+        is_valid=_is_estimate,
+        json=body,
+    )
+
+
+def create_session(
+    base_url: str,
+    *,
+    api_key: str,
+    transport: httpx.BaseTransport | None = None,
+) -> str:
+    """Open a conversation in the backend and return its `session_id` (S5-010-F).
+    Raises ApiClientError."""
+    result = _call(
+        base_url,
+        path=SESSIONS_PATH,
+        api_key=api_key,
+        transport=transport,
+        timeout=SESSION_TIMEOUT,
+        is_valid=lambda r: (
+            isinstance(r, dict)
+            and isinstance(r.get("session_id"), str)
+            and bool(r["session_id"])
+        ),
+    )
+    return result["session_id"]
+
+
+def create_session_estimate(
+    base_url: str,
+    *,
+    session_id: str,
+    transcript: str,
+    project_type: str,
+    detail_level: str,
+    output_format: str,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+    transport: httpx.BaseTransport | None = None,
+    api_key: str,
+) -> dict:
+    """Send one turn of a conversation, as multipart/form-data. Raises ApiClientError.
+
+    Each attachment is (filename, content, content type). The reply is an estimate plus
+    `project_metadata` and `turn_number`.
+    """
+    data = {
+        "transcript": transcript,
+        "project_type": project_type,
+        "detail_level": detail_level,
+        "output_format": output_format,
+    }
+    files = [
+        ("attachments", (name, content, content_type))
+        for name, content, content_type in attachments or []
+    ]
+    return _call(
+        base_url,
+        # The id comes from the backend, but is quoted anyway so it cannot change the path
+        path=f"{SESSIONS_PATH}/{quote(session_id, safe='')}/estimate",
+        api_key=api_key,
+        transport=transport,
+        timeout=ESTIMATE_TIMEOUT,
+        is_valid=_is_session_estimate,
+        data=data,
+        files=files or None,
+    )
 
 
 def _is_estimate(result) -> bool:
@@ -88,6 +181,14 @@ def _is_estimate(result) -> bool:
     )
 
 
+def _is_session_estimate(result) -> bool:
+    return (
+        _is_estimate(result)
+        and isinstance(result.get("project_metadata"), dict)
+        and isinstance(result.get("turn_number"), int)
+    )
+
+
 def _http_error(response: httpx.Response) -> ApiClientError:
     """Build a readable error from a response with an error status."""
     code = None
@@ -97,10 +198,16 @@ def _http_error(response: httpx.Response) -> ApiClientError:
             # Validation errors (422), with the type of the first failing field
             code = detail[0].get("type") if detail else None
             detail = "; ".join(item["msg"] for item in detail)
+        elif isinstance(detail, dict) and "filename" in detail:
+            # A bad attachment (413, 415, 422): the message names the file
+            code = "attachment_error"
+            detail = f"{detail['filename']}: {detail['message']}"
         elif isinstance(detail, dict):
             # Input guardrail block (400): a stable reason and a readable message
             code = detail["reason"]
             detail = detail["message"]
     except (ValueError, KeyError, TypeError, AttributeError):
         detail = response.reason_phrase
+    if response.status_code == httpx.codes.NOT_FOUND:
+        code = SESSION_NOT_FOUND
     return ApiClientError(f"Request failed ({response.status_code}): {detail}", code)
