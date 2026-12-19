@@ -58,11 +58,41 @@ def request_tags(request: dict) -> list[str]:
     return tags
 
 
+def escape_markdown(text: str) -> str:
+    """Every ASCII punctuation character escaped, so the text shows as typed and cannot
+    add formatting, links or HTML."""
+    return re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
+
+
 def quote_markdown(text: str) -> str:
-    """The text as a Markdown block quote. Every ASCII punctuation character is escaped
-    first, so the text shows as typed and cannot add formatting, links or HTML."""
-    escaped = re.sub(r"([!-/:-@\[-`{-~])", r"\\\1", text)
+    """The text as a Markdown block quote, shown as typed (see escape_markdown)."""
+    escaped = escape_markdown(text)
     return "\n".join(f"> {line}" if line else ">" for line in escaped.splitlines())
+
+
+def project_metadata_tags(metadata: dict | None) -> list[str]:
+    """The labels for what the backend inferred about the project (`project_metadata`):
+    the name, the team size and one tag for each technology. Fields that are not known are
+    left out, and an empty or invalid value gives no tags. The agreed scope is a sentence,
+    so it has its own function."""
+    if not isinstance(metadata, dict):
+        return []
+    tags = []
+    if name := metadata.get("project_name"):
+        tags.append(f"Project: {name}")
+    if size := metadata.get("assumed_team_size"):
+        tags.append(f"Team: {size} {'person' if size == 1 else 'people'}")
+    technologies = metadata.get("mentioned_technologies")
+    if isinstance(technologies, list):
+        tags.extend(str(tech) for tech in technologies if tech)
+    return tags
+
+
+def agreed_scope(metadata: dict | None) -> str:
+    """The agreed scope sentence, or an empty string when there is none."""
+    if not isinstance(metadata, dict):
+        return ""
+    return str(metadata.get("agreed_scope") or "")
 
 
 def phase_sections(data: dict) -> list[dict]:

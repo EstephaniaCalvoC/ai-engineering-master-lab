@@ -17,6 +17,7 @@ from estimate import (
     line_item_rows,
     phase_sections,
     phases_table_rows,
+    project_metadata_tags,
     quote_markdown,
     request_tags,
     team_settings,
@@ -384,3 +385,46 @@ def test_quote_markdown_quotes_every_line_and_escapes_punctuation():
 
 def test_quote_markdown_keeps_letters_and_spaces_as_typed():
     assert quote_markdown("Hello world 2026") == "> Hello world 2026"
+
+
+def test_project_metadata_tags_list_name_team_and_technologies():
+    metadata = {
+        "project_name": "Clinic portal",
+        "assumed_team_size": 4,
+        "mentioned_technologies": ["React", "Node.js"],
+        "agreed_scope": "Booking only",
+    }
+
+    assert project_metadata_tags(metadata) == [
+        "Project: Clinic portal",
+        "Team: 4 people",
+        "React",
+        "Node.js",
+    ]
+
+
+def test_project_metadata_tags_leave_out_what_is_unknown():
+    assert project_metadata_tags({"assumed_team_size": 1}) == ["Team: 1 person"]
+    assert (
+        project_metadata_tags({"project_name": None, "mentioned_technologies": []})
+        == []
+    )
+
+
+@pytest.mark.parametrize("value", [None, {}, [], "text", 3])
+def test_project_metadata_tags_ignore_an_empty_or_invalid_value(value):
+    assert project_metadata_tags(value) == []
+
+
+def test_agreed_scope_is_the_sentence_or_empty():
+    from estimate import agreed_scope
+
+    assert agreed_scope({"agreed_scope": "Booking only"}) == "Booking only"
+    assert agreed_scope({"agreed_scope": None}) == ""
+    assert agreed_scope(None) == ""
+
+
+def test_escape_markdown_neutralizes_formatting():
+    from estimate import escape_markdown
+
+    assert escape_markdown("a [link](x) *b*") == r"a \[link\]\(x\) \*b\*"

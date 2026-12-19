@@ -62,7 +62,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 - [x] **S5-010-F** Create the session on page load and save `session_id` in `st.session_state`. Add `create_session()` and the session estimate call (multipart) to `api_client.py`.
 - [x] **S5-011-F** Replace the single description with a transcript field plus `st.file_uploader(accept_multiple_files=True, type=["pdf", "docx"])`. Keep project type, detail level and output format. Show validation and backend errors.
-- [ ] **S5-012-F** Show the current `project_metadata` in the side panel (needs it in the response: S5-013-B).
+- [x] **S5-012-F** Show the current `project_metadata` as tags above the estimate, apart from the call metadata of the sidebar (decided with the tutor: they are different things). Needs it in the response: S5-013-B.
 - [x] **S5-013-B** Return `project_metadata` and the turn number in the session response (an extra field on a session-specific response model, not on `EstimationResponse` used by the old endpoint, to keep that contract).
 - [ ] **S5-014-F** "New conversation" button: calls `POST /sessions` again and clears the estimate, editor and metadata state.
 

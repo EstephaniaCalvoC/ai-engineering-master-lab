@@ -563,3 +563,73 @@ def test_new_estimation_continues_the_same_conversation(backend):
 
     assert [c["session_id"] for c in backend.calls] == [backend.session_id] * 2
     assert backend.session_calls == 1
+
+
+PROJECT_METADATA = {
+    "project_name": "Clinic portal",
+    "assumed_team_size": 3,
+    "mentioned_technologies": ["React", "Node.js"],
+    "agreed_scope": "Booking and reminders",
+}
+
+
+def test_project_metadata_is_shown_as_tags_above_the_estimate(backend):
+    backend.reply = make_reply(project_metadata=PROJECT_METADATA)
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    text = all_text(at)
+    assert r":blue-badge[Project\: Clinic portal]" in " ".join(text)
+    assert r":blue-badge[Team\: 3 people]" in " ".join(text)
+    assert ":blue-badge[React]" in " ".join(text)
+    assert "**Agreed scope:** Booking and reminders" in text
+    assert "What we know about the project" in text
+    # Above the estimate itself: the markdown elements come in page order
+    markdown = [m.value for m in at.markdown]
+    tags = next(i for i, v in enumerate(markdown) if ":blue-badge[React]" in v)
+    estimate = next(i for i, v in enumerate(markdown) if v.startswith("## Estimate"))
+    assert tags < estimate
+
+
+def test_project_metadata_text_is_escaped(backend):
+    backend.reply = make_reply(
+        project_metadata={
+            "project_name": "[x](http://evil) *b*",
+            "mentioned_technologies": [],
+        }
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert any(r"\[x\]\(http\:\/\/evil\)" in t for t in all_text(at))
+
+
+def test_no_project_metadata_shows_nothing(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert "What we know about the project" not in all_text(at)
+
+
+def test_project_metadata_stays_after_a_new_estimation_and_updates(backend):
+    backend.reply = make_reply(project_metadata=PROJECT_METADATA)
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    button(at, "New estimation").click().run()
+
+    assert at.session_state["project_metadata"] == PROJECT_METADATA
+
+    backend.reply = make_reply(
+        project_metadata={**PROJECT_METADATA, "assumed_team_size": 5}
+    )
+    submit(at, description="Now add online payments to the booking portal.")
+
+    assert r":blue-badge[Team\: 5 people]" in " ".join(all_text(at))

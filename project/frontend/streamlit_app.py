@@ -20,15 +20,18 @@ from estimate import (
     OUTPUT_FORMATS,
     PROJECT_TYPES,
     ROLES,
+    agreed_scope,
     assigned_roles,
     build_estimate,
     default_member,
     empty_phase,
+    escape_markdown,
     format_hours,
     format_weeks,
     line_item_rows,
     phase_sections,
     phases_table_rows,
+    project_metadata_tags,
     quote_markdown,
     request_tags,
     team_settings,
@@ -126,6 +129,9 @@ st.session_state.setdefault("show_metadata", False)
 # "New estimation" keeps it, and only "New conversation" replaces it.
 st.session_state.setdefault("session_id", None)
 st.session_state.setdefault("session_error", None)
+# What the backend inferred about the project in this conversation (`project_metadata`).
+# It belongs to the conversation, not to one estimate, so "New estimation" keeps it.
+st.session_state.setdefault("project_metadata", {})
 
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
 # and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
@@ -311,6 +317,7 @@ def generate_estimate() -> None:
             # The backend forgot the conversation, for example after a restart. The rerun
             # below opens a new one (ensure_session); its history and metadata are gone.
             st.session_state.session_id = None
+            st.session_state.project_metadata = {}
             st.session_state.estimate_error = (
                 "The conversation was lost, for example after a backend restart. "
                 "A new one was started: send your message again."
@@ -321,6 +328,7 @@ def generate_estimate() -> None:
         # A rerun draws the submit button enabled again; the error stays in the state
         st.rerun()
     record_metadata(result)
+    st.session_state.project_metadata = result.get("project_metadata") or {}
     if result.get("status") == "out_of_scope":
         # Stay on the form, with the description kept, so the user can add detail
         st.session_state.estimate_notice = result["estimation"]
@@ -738,6 +746,22 @@ def show_actions() -> None:
                 show_metadata_panel(history)
 
 
+def show_project_metadata() -> None:
+    """What the conversation knows about the project, as tags above the estimate. These
+    are facts inferred from what the user wrote, apart from the call metadata of the
+    sidebar. The text comes from the model, so it is escaped."""
+    metadata = st.session_state.project_metadata
+    tags = project_metadata_tags(metadata)
+    scope = agreed_scope(metadata)
+    if not tags and not scope:
+        return
+    st.caption("What we know about the project")
+    if tags:
+        st.markdown(" ".join(f":blue-badge[{escape_markdown(tag)}]" for tag in tags))
+    if scope:
+        st.markdown(f"**Agreed scope:** {escape_markdown(scope)}")
+
+
 def show_request(request: dict) -> None:
     """The form's answers: a tag for each choice, and the description as a quote."""
     st.markdown(" ".join(f":gray-badge[{tag}]" for tag in request_tags(request)))
@@ -749,6 +773,7 @@ def show_request(request: dict) -> None:
 def show_estimate_page() -> None:
     show_actions()
     st.title("Proposed Estimation", anchor=False)
+    show_project_metadata()
     show_request(st.session_state.submitted_request)
     show_view(st.session_state.result)
     st.button(
