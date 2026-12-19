@@ -74,10 +74,15 @@ class LLMAdapter(ABC):
 
     @abstractmethod
     async def generate(
-        self, system_prompt: str, user_message: str, response_model: type[ModelT]
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ModelT],
+        history: list[Message] | None = None,
     ) -> LLMResult[ModelT]:
         """Send one system prompt and one user message, and return a reply that matches
-        response_model. Raises LLMRateLimited, LLMUnavailable, or LLMInvalidResponse
+        response_model. `history` holds earlier turns of a conversation, placed between
+        the system prompt and the user message. Raises LLMRateLimited, LLMUnavailable, or LLMInvalidResponse
         when the provider call fails or returns an unusable reply."""
 
     @abstractmethod

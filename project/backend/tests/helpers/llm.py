@@ -82,10 +82,15 @@ class FakeAdapter(LLMAdapter):
         # Raised after all stream_chunks have been yielded, to simulate a failure mid-stream
         self.mid_stream_error = mid_stream_error
         self.calls: list[tuple[str, str, type[BaseModel]]] = []
+        # The `history` of each generate call, None when it had none
+        self.histories: list[list[Message] | None] = []
         self.stream_calls: list[tuple[str, list[Message]]] = []
 
-    async def generate(self, system_prompt: str, user_message: str, response_model):
+    async def generate(
+        self, system_prompt: str, user_message: str, response_model, history=None
+    ):
         self.calls.append((system_prompt, user_message, response_model))
+        self.histories.append(history)
         if self.error is not None:
             raise self.error
         return LLMResult(data=self.reply, model=self.model, provider=self.provider)

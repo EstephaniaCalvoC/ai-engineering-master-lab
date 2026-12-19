@@ -31,6 +31,7 @@ from app.services.llm.errors import (
     LLMRateLimited,
     LLMUnavailable,
 )
+from app.services.sessions import ProjectMetadata
 
 # Pauses that imitate a provider, so the client's loading and streaming states are visible
 GENERATE_DELAY_SECONDS = 1.0
@@ -50,6 +51,9 @@ ERROR_MARKERS: dict[str, type[Exception]] = {
 }
 # Streaming only: the reply stops partway with an error
 MID_STREAM_MARKER = "[[mock:mid_stream]]"
+
+# Technologies the mock metadata extractor recognizes in a message
+KNOWN_TECHNOLOGIES = ("React", "Node.js", "Python", "PostgreSQL", "AWS", "Django")
 
 # Each phase's tasks, with the role that does each one
 PHASE_TASKS = {
@@ -117,8 +121,21 @@ class MockAdapter(LLMAdapter):
         self._random = random.Random(seed)
 
     async def generate(
-        self, system_prompt: str, user_message: str, response_model: type[ModelT]
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ModelT],
+        history: list[Message] | None = None,
     ) -> LLMResult[ModelT]:
+        if response_model is ProjectMetadata:
+            await asyncio.sleep(self.generate_delay)
+            _raise_marked_error(user_message)
+            return LLMResult(
+                data=_invented_metadata(user_message),
+                model=self.model,
+                provider=self.provider,
+                usage=_invented_usage(system_prompt + user_message, "{}"),
+            )
         # Each response model needs its own builder: generic random data can break the
         # model's rules, such as min_weeks <= max_weeks
         if response_model is not EstimationOutputData:
@@ -218,3 +235,13 @@ def _raise_marked_error(user_message: str) -> None:
     for marker, error in ERROR_MARKERS.items():
         if marker in user_message:
             raise error(f"Mock error requested by {marker}")
+
+
+def _invented_metadata(message: str) -> ProjectMetadata:
+    """Metadata for the mock: the known technologies that the message names."""
+    lowered = message.lower()
+    return ProjectMetadata(
+        mentioned_technologies=[
+            name for name in KNOWN_TECHNOLOGIES if name.lower() in lowered
+        ]
+    )

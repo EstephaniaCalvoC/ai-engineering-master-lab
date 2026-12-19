@@ -50,13 +50,23 @@ class LoggedAdapter(LLMAdapter):
         self.fallback_used = fallback_used
 
     async def generate(
-        self, system_prompt: str, user_message: str, response_model: type[ModelT]
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ModelT],
+        history: list[Message] | None = None,
     ) -> LLMResult[ModelT]:
-        call = _Call(self, system_prompt, [{"role": "user", "content": user_message}])
+        messages: list[Message] = [
+            *(history or []),
+            {"role": "user", "content": user_message},
+        ]
+        call = _Call(self, system_prompt, messages)
+        # Only sent when there is one, so an adapter without history support still works
+        extra = {"history": history} if history else {}
         try:
             with call.span.activate(), counting(call.retries):
                 result = await self.inner.generate(
-                    system_prompt, user_message, response_model
+                    system_prompt, user_message, response_model, **extra
                 )
         except asyncio.CancelledError:
             call.cancelled(None)

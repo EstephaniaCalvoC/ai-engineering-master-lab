@@ -107,12 +107,17 @@ class LiteLLMAdapter(LLMAdapter):
         )
 
     async def generate(
-        self, system_prompt: str, user_message: str, response_model: type[ModelT]
+        self,
+        system_prompt: str,
+        user_message: str,
+        response_model: type[ModelT],
+        history: list[Message] | None = None,
     ) -> LLMResult[ModelT]:
         # response_format asks for the provider's native JSON schema output
         response = await self._request(
             [
                 {"role": "system", "content": system_prompt},
+                *(history or []),
                 {"role": "user", "content": user_message},
             ],
             response_format=response_model,

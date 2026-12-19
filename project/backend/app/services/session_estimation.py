@@ -1,0 +1,108 @@
+"""One turn of a session estimate (S5-005-B).
+
+It reuses the pieces of the stateless pipeline in `estimation.py` (adapters, fallback,
+re-prompts, guardrails, narrative) and adds the session: the history goes to the LLM, and
+after a valid reply the turn is saved and the project metadata is updated.
+
+Decisions: no cache (D3, the answer depends on the history and the metadata, which are not
+in the key), prompt v2 (D6), and one lock per session (D9).
+"""
+
+from structlog.contextvars import bound_contextvars
+
+from app.guardrails.input import check_input
+from app.prompts.loader import render_estimation_prompt
+from app.schemas.estimation import DetailLevel, EstimationRequest
+from app.schemas.llm_call import LLMCallRecord
+from app.services import estimation
+from app.services.metadata_extractor import extract_metadata
+from app.services.sessions import Session
+
+# The estimation prompt of sessions. The stateless endpoint stays on ACTIVE_PROMPT_VERSION.
+SESSION_PROMPT_VERSION = "v2"
+
+
+async def generate_session_estimate(
+    session: Session, request: EstimationRequest, user_text: str
+) -> dict:
+    """Run one turn and return the usual estimate result plus `project_metadata`,
+    `turn_number` and `metadata_updated`.
+
+    `request` carries the validated fields of the turn. `user_text` is what the model
+    reads as the project description: the transcript followed by the attachment blocks,
+    which can be longer than the description limit, so it is passed apart.
+
+    Nothing is saved to the session unless the reply is valid and in scope: an error
+    raised by the pipeline leaves the history, the metadata and the turn number as they were.
+    """
+    # The lock is held for the whole turn, so two requests of one session never interleave
+    async with session.lock:
+        with bound_contextvars(
+            operation="session_estimate", prompt_version=SESSION_PROMPT_VERSION
+        ):
+            return await _run_turn(session, request, user_text)
+
+
+async def _run_turn(
+    session: Session, request: EstimationRequest, user_text: str
+) -> dict:
+    # Before any LLM call, on the attachments too (D8)
+    check_input(user_text)
+
+    # model_copy skips validation on purpose: user_text may exceed the description limit
+    turn_request = request.model_copy(update={"description": user_text})
+    # Always detailed (D11), as in the stateless endpoint
+    system_prompt, user_message = render_estimation_prompt(
+        turn_request,
+        SESSION_PROMPT_VERSION,
+        DetailLevel.DETAILED,
+        project_metadata=session.metadata,
+    )
+    history = session.history.messages
+
+    fallback_used = False
+    calls: list[LLMCallRecord | None] = []
+    try:
+        result = await estimation.generate_with_feedback(
+            estimation.llm, system_prompt, user_message, calls, history
+        )
+    except estimation.FALLBACK_ERRORS as exc:
+        if estimation.fallback_llm is None:
+            raise
+        estimation.log_fallback(exc)
+        calls.append(exc.call)
+        result = await estimation.generate_with_feedback(
+            estimation.fallback_llm, system_prompt, user_message, calls, history
+        )
+        fallback_used = True
+    calls.append(result.call)
+
+    response = estimation.build_result(
+        turn_request,
+        result.data,
+        source="llm",
+        model=result.model,
+        provider=result.provider,
+        fallback_used=fallback_used,
+        calls=calls,
+        prompt_version=SESSION_PROMPT_VERSION,
+    )
+
+    metadata_updated = False
+    # An out of scope reply is not a project fact: it is shown, but not remembered
+    if response["status"] == "estimated":
+        before = session.metadata
+        # Fails open: on an error the old metadata comes back and the turn is still saved
+        after = await extract_metadata(estimation.llm, before, user_text, calls)
+        response["llm_calls"] = [call for call in calls if call is not None]
+        # Saved together, after the last await: a cancelled turn leaves no half state
+        # The assistant side is the narrative, not the JSON, to keep the tokens low (D7)
+        session.history.add_turn(user_message, response["estimation"])
+        session.metadata = after
+        session.turn_number += 1
+        metadata_updated = after != before
+
+    response["project_metadata"] = session.metadata
+    response["turn_number"] = session.turn_number
+    response["metadata_updated"] = metadata_updated
+    return response

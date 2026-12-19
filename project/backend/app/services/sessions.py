@@ -115,6 +115,8 @@ class Session:
     session_id: str
     history: ConversationHistory
     metadata: ProjectMetadata = field(default_factory=ProjectMetadata)
+    # Turns saved so far. Unlike the history length, the window never lowers it.
+    turn_number: int = 0
     # Two turns at once would interleave their writes to the history and the metadata
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 

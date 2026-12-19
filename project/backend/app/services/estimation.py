@@ -34,6 +34,7 @@ from app.services.llm import (
     LLMResult,
     LLMSchemaMismatch,
     LLMUnavailable,
+    Message,
     build_adapter,
 )
 from app.services.llm.logged_adapter import LoggedAdapter
@@ -141,6 +142,7 @@ async def generate_with_feedback(
     system_prompt: str,
     user_message: str,
     calls: list[LLMCallRecord | None],
+    history: list[Message] | None = None,
 ) -> LLMResult[EstimationOutputData]:
     """Ask for an estimate. A reply that breaks the schema or one of its rules is sent
     back with the errors, up to MAX_RE_PROMPTS times. Each failed attempt that is asked
@@ -149,7 +151,11 @@ async def generate_with_feedback(
     message = user_message
     while True:
         try:
-            return await adapter.generate(system_prompt, message, EstimationOutputData)
+            # history is only sent in a session, so a plain call keeps its signature
+            extra = {"history": history} if history else {}
+            return await adapter.generate(
+                system_prompt, message, EstimationOutputData, **extra
+            )
         except LLMSchemaMismatch as exc:
             if reprompts == MAX_RE_PROMPTS:
                 raise
@@ -284,6 +290,7 @@ def build_result(
     provider: str,
     fallback_used: bool,
     calls: list[LLMCallRecord | None],
+    prompt_version: str = ACTIVE_PROMPT_VERSION,
 ) -> dict:
     """The response for one request. The narrative and the view are built here, for each
     request, so they are never read from the cache (D6, D11)."""
@@ -298,7 +305,7 @@ def build_result(
             "source": source,
             "model": model,
             "provider": provider,
-            "system_prompt_version": ACTIVE_PROMPT_VERSION,
+            "system_prompt_version": prompt_version,
             "fallback_used": fallback_used,
             "llm_calls": [call for call in calls if call is not None],
         }
@@ -311,7 +318,7 @@ def build_result(
         "source": source,
         "model": model,
         "provider": provider,
-        "system_prompt_version": ACTIVE_PROMPT_VERSION,
+        "system_prompt_version": prompt_version,
         "fallback_used": fallback_used,
         "llm_calls": [call for call in calls if call is not None],
     }
