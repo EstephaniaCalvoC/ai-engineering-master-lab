@@ -68,10 +68,10 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 ### Tests
 
-- [ ] **S5-015-B** Unit tests, no network: `ConversationHistory` window (keeps the system prompt, drops oldest pairs, exactly `MAX_TURNS`), `ProjectMetadata` merge, attachment extraction (small PDF and DOCX fixtures built in the test, unsupported type, size limit), v2 prompt (block present with metadata, empty without), session store (unknown id, UUID format).
-- [ ] **S5-016-B** Integration test with `httpx.AsyncClient` and a fake LLM: two chained requests, and `project_metadata` is updated after each.
-- [ ] **S5-017-B** Integration test with an attached PDF: a field of the output changes when the attachment is added (the fake LLM reacts to the attachment marker in the prompt, and the test also asserts the separator reached the prompt).
-- [ ] **S5-018-B** Integration test: 8 turns in the same session, and the messages sent to the LLM never contain more than `MAX_TURNS` pairs.
+- [x] **S5-015-B** Unit tests, no network: `ConversationHistory` window (keeps the system prompt, drops oldest pairs, exactly `MAX_TURNS`), `ProjectMetadata` merge, attachment extraction (small PDF and DOCX fixtures built in the test, unsupported type, size limit), v2 prompt (block present with metadata, empty without), session store (unknown id, UUID format).
+- [x] **S5-016-B** Integration test with `httpx.AsyncClient` and a fake LLM: two chained requests, and `project_metadata` is updated after each.
+- [x] **S5-017-B** Integration test with an attached PDF: a field of the output changes when the attachment is added (the fake LLM reacts to the attachment marker in the prompt, and the test also asserts the separator reached the prompt).
+- [x] **S5-018-B** Integration test: 8 turns in the same session, and the messages sent to the LLM never contain more than `MAX_TURNS` pairs.
 - [ ] **S5-019-F** Frontend tests for the new `api_client` calls and the metadata panel helper.
 
 ### Infrastructure and docs

@@ -3,6 +3,7 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
+from app.schemas.estimation import Contingency
 from app.services.llm import LLMInvalidResponse, LLMRateLimited, LLMUnavailable
 from app.services.sessions import ProjectMetadata, get_session_store
 from tests.helpers.attachments import make_pdf
@@ -209,3 +210,111 @@ def test_llm_errors_map_to_the_usual_statuses(
 
     assert response.status_code == expected
     assert get_session_store().get(session_id).turn_number == 0
+
+
+# --- Flows over several turns (S5-016-B, S5-017-B, S5-018-B) ---
+
+ATTACHMENT_MARKER = "--- attachment:"
+
+
+class FlowFake(FakeAdapter):
+    """A fake LLM whose replies depend on what it is sent.
+
+    The extractor finds a technology and a team size in the user's message. The estimate
+    has a contingency of 25% when the prompt carries an attachment, and 10% otherwise.
+    """
+
+    def __init__(self):
+        super().__init__()
+        # The history received by each estimation call, in order. Extractor calls excluded
+        self.estimate_histories: list[list | None] = []
+
+    async def generate(self, system_prompt, user_message, response_model, history=None):
+        if response_model is ProjectMetadata:
+            message = user_message.split("<user_message>")[1]
+            self.reply = ProjectMetadata(
+                mentioned_technologies=["Stripe"] if "Stripe" in message else ["React"],
+                assumed_team_size=4 if "Stripe" in message else None,
+            )
+        else:
+            self.estimate_histories.append(history)
+            percent = 25 if ATTACHMENT_MARKER in user_message else 10
+            self.reply = sample_estimate().model_copy(
+                update={"contingency": Contingency(percent=percent, reason="Scope")}
+            )
+        return await super().generate(
+            system_prompt, user_message, response_model, history
+        )
+
+
+@pytest.fixture
+def flow(client, monkeypatch):
+    import app.services.estimation as service
+
+    adapter = FlowFake()
+    monkeypatch.setattr(service, "llm", adapter)
+    monkeypatch.setattr(service, "fallback_llm", None)
+    return adapter
+
+
+def test_metadata_is_updated_after_each_chained_turn(client, flow, session_id):
+    first = post_turn(client, session_id).json()
+    second = post_turn(
+        client, session_id, transcript="Now add online payments with Stripe."
+    ).json()
+
+    assert first["turn_number"] == 1
+    assert first["project_metadata"]["mentioned_technologies"] == ["React"]
+    assert first["project_metadata"]["assumed_team_size"] is None
+    assert second["turn_number"] == 2
+    # The second turn adds to the first: technologies are united, the team size is new
+    assert second["project_metadata"]["mentioned_technologies"] == ["React", "Stripe"]
+    assert second["project_metadata"]["assumed_team_size"] == 4
+
+
+def test_second_turn_prompt_carries_the_metadata_of_the_first(client, flow, session_id):
+    post_turn(client, session_id)
+    post_turn(client, session_id, transcript="Now add online payments with Stripe.")
+
+    second_estimate_system = [c for c in flow.calls if "Example #1" in c[0]][1][0]
+    assert "mentioned_technologies: React" in second_estimate_system
+
+
+def test_attachment_changes_an_output_field_and_reaches_the_prompt(
+    client, flow, session_id
+):
+    plain = post_turn(client, session_id).json()
+    files = [
+        ("attachments", ("spec.pdf", make_pdf("Needs SSO login"), "application/pdf"))
+    ]
+    other_session = client.post("/api/v1/sessions").json()["session_id"]
+
+    attached = post_turn(client, other_session, files=files).json()
+
+    contingency = lambda body: body["estimation_output_data"]["contingency"]["percent"]
+    assert contingency(plain) == 10
+    assert contingency(attached) == 25
+    prompts = [call[1] for call in flow.calls if "<project_description>" in call[1]]
+    assert ATTACHMENT_MARKER not in prompts[0]
+    assert f"{ATTACHMENT_MARKER} spec.pdf ---" in prompts[1]
+
+
+def test_history_sent_to_the_llm_never_exceeds_max_turns_pairs(
+    client, flow, session_id
+):
+    max_turns = get_session_store().max_turns
+
+    for number in range(8):
+        response = post_turn(
+            client, session_id, transcript=f"{TRANSCRIPT} Turn {number}"
+        )
+        assert response.status_code == 200
+
+    sent = [history or [] for history in flow.estimate_histories]
+    assert len(sent) == 8
+    assert all(len(history) <= 2 * max_turns for history in sent)
+    # Full window from the turn after it fills up: the oldest pairs were dropped, not the newest
+    assert len(sent[-1]) == 2 * max_turns
+    assert "Turn 6" in sent[-1][-2]["content"]
+    assert "Turn 0" not in "".join(m["content"] for m in sent[-1])
+    assert get_session_store().get(session_id).turn_number == 8
