@@ -102,7 +102,9 @@ async def estimate_in_session(
     )
     user_text = append_to_transcript(transcript, extracted) if extracted else transcript
     try:
-        return await generate_session_estimate(session, request, user_text)
+        return await generate_session_estimate(
+            session, request, user_text, attachment_count=len(extracted)
+        )
     except InputGuardrailViolation as exc:
         raise input_blocked_error(exc) from exc
     except LLMError as exc:

@@ -10,6 +10,7 @@ in the key), prompt v2 (D6), and one lock per session (D9).
 
 from structlog.contextvars import bound_contextvars
 
+from app.config.logger import get_logger
 from app.guardrails.input import check_input
 from app.prompts.loader import render_estimation_prompt
 from app.schemas.estimation import DetailLevel, EstimationRequest
@@ -18,12 +19,17 @@ from app.services import estimation
 from app.services.metadata_extractor import extract_metadata
 from app.services.sessions import Session
 
+logger = get_logger(__name__)
+
 # The estimation prompt of sessions. The stateless endpoint stays on ACTIVE_PROMPT_VERSION.
 SESSION_PROMPT_VERSION = "v2"
 
 
 async def generate_session_estimate(
-    session: Session, request: EstimationRequest, user_text: str
+    session: Session,
+    request: EstimationRequest,
+    user_text: str,
+    attachment_count: int = 0,
 ) -> dict:
     """Run one turn and return the usual estimate result plus `project_metadata`,
     `turn_number` and `metadata_updated`.
@@ -31,6 +37,7 @@ async def generate_session_estimate(
     `request` carries the validated fields of the turn. `user_text` is what the model
     reads as the project description: the transcript followed by the attachment blocks,
     which can be longer than the description limit, so it is passed apart.
+    `attachment_count` is only for the log.
 
     Nothing is saved to the session unless the reply is valid and in scope: an error
     raised by the pipeline leaves the history, the metadata and the turn number as they were.
@@ -40,7 +47,31 @@ async def generate_session_estimate(
         with bound_contextvars(
             operation="session_estimate", prompt_version=SESSION_PROMPT_VERSION
         ):
-            return await _run_turn(session, request, user_text)
+            result = await _run_turn(session, request, user_text)
+            log_turn(session, result, attachment_count)
+            return result
+
+
+def log_turn(session: Session, result: dict, attachment_count: int) -> None:
+    """One event for each served turn (S5-006-B). The request ID and the prompt version come
+    from the logging context. Only ids and counts: no transcript, attachment text or
+    reply, and only the first characters of the session id."""
+    calls = result["llm_calls"]
+    costs = [call.cost_usd for call in calls]
+    logger.info(
+        "session_turn_served",
+        session_id=session.session_id[:8],
+        status=result["status"],
+        turn_number=result["turn_number"],
+        # Messages kept after the sliding window trimmed the oldest turns
+        history_messages=len(session.history.messages),
+        attachment_count=attachment_count,
+        metadata_updated=result["metadata_updated"],
+        fallback_used=result["fallback_used"],
+        llm_calls=len(calls),
+        # None when any call's cost is unknown, so an unknown cost is never shown as zero
+        cost_usd=None if None in costs else round(sum(costs), 10),
+    )
 
 
 async def _run_turn(

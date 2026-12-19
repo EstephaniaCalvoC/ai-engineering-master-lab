@@ -1,6 +1,8 @@
 """Tests of one session turn (S5-005-B). A fake LLM, no network."""
 
 import asyncio
+import logging
+import uuid
 
 import pytest
 
@@ -10,6 +12,7 @@ from app.services.llm import LLMInvalidResponse, LLMUnavailable
 from app.services.session_estimation import generate_session_estimate
 from app.services.sessions import ConversationHistory, ProjectMetadata, Session
 from tests.helpers.llm import FakeAdapter, estimate_body, sample_estimate
+from tests.helpers.logs import events_named
 
 REQUEST = EstimationRequest(**estimate_body())
 TEXT = "A booking portal for six clinics, built with React."
@@ -162,3 +165,38 @@ def test_window_keeps_only_max_turns(fake):
 
     assert session.history.turn_count == 2
     assert session.turn_number == 4
+
+
+def test_turn_logs_one_event_with_counts_and_no_content(fake, caplog):
+    session = Session(str(uuid.uuid4()), ConversationHistory(1))
+    run(session)
+    # The first turn may be logged too, depending on the level set by earlier tests
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(
+            generate_session_estimate(
+                session, REQUEST, "Second turn about the clinics.", attachment_count=2
+            )
+        )
+
+    [event] = events_named(caplog, "session_turn_served")
+    assert event["session_id"] == session.session_id[:8]
+    assert event["turn_number"] == 2
+    # The window holds one turn, so two messages remain after the second turn
+    assert event["history_messages"] == 2
+    assert event["attachment_count"] == 2
+    assert event["status"] == "estimated"
+    assert event["prompt_version"] == "v2"
+    assert isinstance(event["metadata_updated"], bool)
+    assert "Second turn" not in str(event)
+    assert session.session_id not in str(event)
+
+
+def test_failed_turn_logs_no_served_event(fake, caplog):
+    fake.error = LLMUnavailable("down")
+
+    with caplog.at_level(logging.INFO), pytest.raises(LLMUnavailable):
+        run(new_session())
+
+    assert events_named(caplog, "session_turn_served") == []
