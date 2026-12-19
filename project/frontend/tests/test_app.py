@@ -633,3 +633,73 @@ def test_project_metadata_stays_after_a_new_estimation_and_updates(backend):
     submit(at, description="Now add online payments to the booking portal.")
 
     assert r":blue-badge[Team\: 5 people]" in " ".join(all_text(at))
+
+
+def labels(at: AppTest) -> list[str]:
+    return [b.label for b in at.button]
+
+
+def test_new_conversation_is_offered_only_after_a_turn(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    assert "New conversation" not in labels(at)
+
+    submit(at)
+
+    assert "New conversation" in labels(at)
+
+
+def test_new_conversation_opens_a_new_session_and_clears_everything(backend):
+    backend.reply = make_reply(project_metadata=PROJECT_METADATA, turn_number=2)
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    at.file_uploader(key="attachments").set_value(
+        ("spec.pdf", b"%PDF-data", "application/pdf")
+    )
+    submit(at)
+    old_session = backend.session_id
+    backend.session_id = "99999999-2222-4333-8444-555555555555"
+
+    button(at, "New conversation").click().run()
+
+    assert backend.session_calls == 2
+    assert at.session_state["session_id"] == backend.session_id != old_session
+    assert at.session_state["project_metadata"] == {}
+    assert at.session_state["turn_number"] == 0
+    assert at.session_state["result"] is None
+    assert at.session_state["llm_history"] == []
+    # On the empty form: no text, no file, no tags, nothing to restart
+    assert at.text_area(key="description").value == ""
+    assert at.file_uploader(key="attachments").value in (None, [])
+    assert "What we know about the project" not in all_text(at)
+    assert "New conversation" not in labels(at)
+    assert not at.exception
+
+
+def test_next_estimate_after_new_conversation_goes_to_the_new_session(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.session_id = "99999999-2222-4333-8444-555555555555"
+    button(at, "New conversation").click().run()
+
+    submit(at)
+
+    assert [c["session_id"] for c in backend.calls] == [
+        "11111111-2222-4333-8444-555555555555",
+        backend.session_id,
+    ]
+
+
+def test_new_conversation_keeps_working_when_the_backend_is_down(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.session_error = ApiClientError("Could not reach the backend.")
+
+    button(at, "New conversation").click().run()
+
+    assert at.session_state["session_id"] is None
+    assert any("Could not start a conversation" in w.value for w in at.warning)
+    assert at.session_state["project_metadata"] == {}

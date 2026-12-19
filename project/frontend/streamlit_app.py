@@ -132,6 +132,8 @@ st.session_state.setdefault("session_error", None)
 # What the backend inferred about the project in this conversation (`project_metadata`).
 # It belongs to the conversation, not to one estimate, so "New estimation" keeps it.
 st.session_state.setdefault("project_metadata", {})
+# Turns the backend saved in this conversation. 0 means the conversation is empty.
+st.session_state.setdefault("turn_number", 0)
 
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
 # and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
@@ -181,14 +183,31 @@ def go_home() -> None:
     st.session_state.estimate_notice = None
 
 
-def start_new_estimation() -> None:
-    # Runs before the rerun, so the screen and the cleared widgets change together
+def clear_estimate_state() -> None:
     for key in list(st.session_state):
         if key in ESTIMATE_STATE_KEYS or key.startswith(ESTIMATE_STATE_PREFIXES):
             del st.session_state[key]
     st.session_state.estimate_requested = False
     st.session_state.estimate_error = None
     st.session_state.estimate_notice = None
+
+
+def start_new_estimation() -> None:
+    # Runs before the rerun, so the screen and the cleared widgets change together.
+    # The conversation stays: the next estimate is its next turn.
+    clear_estimate_state()
+    st.session_state.screen = FORM
+
+
+def start_new_conversation() -> None:
+    """Forget the conversation (S5-014-F): the estimate, the editor and what the backend
+    inferred. Dropping the id makes ensure_session open a new backend session in the
+    rerun that follows, so the old history is not used again."""
+    clear_estimate_state()
+    st.session_state.project_metadata = {}
+    st.session_state.turn_number = 0
+    st.session_state.session_id = None
+    st.session_state.session_error = None
     st.session_state.screen = FORM
 
 
@@ -318,6 +337,7 @@ def generate_estimate() -> None:
             # below opens a new one (ensure_session); its history and metadata are gone.
             st.session_state.session_id = None
             st.session_state.project_metadata = {}
+            st.session_state.turn_number = 0
             st.session_state.estimate_error = (
                 "The conversation was lost, for example after a backend restart. "
                 "A new one was started: send your message again."
@@ -329,6 +349,7 @@ def generate_estimate() -> None:
         st.rerun()
     record_metadata(result)
     st.session_state.project_metadata = result.get("project_metadata") or {}
+    st.session_state.turn_number = result.get("turn_number", 0)
     if result.get("status") == "out_of_scope":
         # Stay on the form, with the description kept, so the user can add detail
         st.session_state.estimate_notice = result["estimation"]
@@ -667,6 +688,7 @@ def show_home() -> None:
 def show_form() -> None:
     st.title("Software Estimator")
     st.button("Back", icon=":material/arrow_back:", on_click=go_home)
+    show_new_conversation_button()
     st.subheader("New estimation", anchor=False)
     # Above the form: a widget inside a form only reaches the app on submit, and the
     # detail level below depends on this choice
@@ -726,14 +748,29 @@ def show_form() -> None:
         st.warning(st.session_state.estimate_notice)
 
 
+def show_new_conversation_button() -> None:
+    """Shown once the conversation has a saved turn, so there is something to forget."""
+    if st.session_state.turn_number > 0:
+        st.button(
+            "New conversation",
+            icon=":material/restart_alt:",
+            on_click=start_new_conversation,
+            help=(
+                "Starts over: discards this estimate, your edits and everything the "
+                "conversation remembers about the project."
+            ),
+        )
+
+
 def show_actions() -> None:
     """The buttons above an estimate, on its page and on the editable page."""
     st.button(
         "New estimation",
         icon=":material/add:",
         on_click=start_new_estimation,
-        help="Discards this estimate and your edits.",
+        help="Discards this estimate and your edits. The conversation continues.",
     )
+    show_new_conversation_button()
     history = st.session_state.llm_history
     if history:
         st.button(
