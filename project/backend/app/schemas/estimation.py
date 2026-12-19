@@ -26,9 +26,16 @@ class OutputFormat(str, Enum):
     NARRATIVE = "narrative"
 
 
+# Length limits of the description. The session endpoint applies them to its transcript.
+DESCRIPTION_MIN_LENGTH = 20
+DESCRIPTION_MAX_LENGTH = 2000
+
+
 class EstimationRequest(BaseModel):
     description: str = Field(
-        min_length=20, max_length=2000, description="What the project must do"
+        min_length=DESCRIPTION_MIN_LENGTH,
+        max_length=DESCRIPTION_MAX_LENGTH,
+        description="What the project must do",
     )
     project_type: ProjectType
     detail_level: DetailLevel

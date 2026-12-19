@@ -45,7 +45,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 ### Endpoints
 
 - [x] **S5-003-B** `POST /api/v1/sessions` returns `{"session_id": "<uuid4>"}`. Same API-key protection as the other routes.
-- [ ] **S5-004-B** `POST /api/v1/sessions/{session_id}/estimate`, `multipart/form-data`: `transcript` (string, same length limits as `description`), `attachments` (optional `list[UploadFile]`) and the optional fields of D5. Returns the existing `EstimationResponse`. Unknown session: 404 (D8). Keep the error mapping of the current router (400 guardrail, 429, 503, 502).
+- [x] **S5-004-B** `POST /api/v1/sessions/{session_id}/estimate`, `multipart/form-data`: `transcript` (string, same length limits as `description`), `attachments` (optional `list[UploadFile]`) and the optional fields of D5. Returns the existing `EstimationResponse`. Unknown session: 404 (D8). Keep the error mapping of the current router (400 guardrail, 429, 503, 502).
 - [x] **S5-005-B** Service function for the session turn: read session, render prompt (D6), call the LLM with history + new user message through the existing adapters, fallback and output guardrails (D3: no cache), then append the turn to the history and update metadata. Do not save the turn if the call fails or the reply is invalid.
 - [ ] **S5-006-B** Log one event per session turn: request ID, a short session id, turn count, history length after trimming, attachment count and metadata updated yes/no. No transcript, attachment text or reply text.
 
@@ -63,7 +63,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [ ] **S5-010-F** Create the session on page load and save `session_id` in `st.session_state`. Add `create_session()` and the session estimate call (multipart) to `api_client.py`.
 - [ ] **S5-011-F** Replace the single description with a transcript field plus `st.file_uploader(accept_multiple_files=True, type=["pdf", "docx"])`. Keep project type, detail level and output format. Show validation and backend errors.
 - [ ] **S5-012-F** Show the current `project_metadata` in the side panel (needs it in the response: S5-013-B).
-- [ ] **S5-013-B** Return `project_metadata` and the turn number in the session response (an extra field on a session-specific response model, not on `EstimationResponse` used by the old endpoint, to keep that contract).
+- [x] **S5-013-B** Return `project_metadata` and the turn number in the session response (an extra field on a session-specific response model, not on `EstimationResponse` used by the old endpoint, to keep that contract).
 - [ ] **S5-014-F** "New conversation" button: calls `POST /sessions` again and clears the estimate, editor and metadata state.
 
 ### Tests
