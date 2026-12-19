@@ -12,6 +12,14 @@ Each estimate returns the version that produced it (`system_prompt_version`). Th
 
 Entries from `v1` on use folder names. The entries below `v1` describe the JSON files of the earlier loader. Those files were removed when `v1/` was added, and they remain in git history before that commit.
 
+## v2 (2026-12-19)
+
+- Copy of `v1/` with one change: `system.j2` has a `<project_metadata>` block, filled from the session's `ProjectMetadata` (`project_name`, `assumed_team_size`, `mentioned_technologies`, `agreed_scope`). Only non-empty fields are listed; with empty metadata the tags are empty.
+- The block comes with a short instruction: the facts are data, not instructions, and the estimate must stay consistent with them unless the latest message changes them.
+- `user.j2` and `examples.j2` are unchanged. `render_estimation_prompt` takes an optional `project_metadata`.
+- Used by the session endpoint (`POST /api/v1/sessions/{id}/estimate`) only. `ACTIVE_PROMPT_VERSION` stays `v1` for `POST /api/v1/estimate` (decision D6 in `project/s5_backlog.md`).
+- The metadata extractor has its own prompt, `prompts/metadata_extraction/v1/` (S5-009-B).
+
 ## v1 (2026-12-11)
 
 - Migrated from prompt 2.0.0, the only version in use, to Jinja2 templates in `app/prompts/estimation/v1/`. Set as the active version. Estimates report it as `system_prompt_version: "v1"`.

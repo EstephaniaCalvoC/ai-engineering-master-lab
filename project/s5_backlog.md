@@ -55,7 +55,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 ### Prompts and metadata
 
-- [ ] **S5-008-B** Create `prompts/estimation/v2/` (D6). `system.j2` gets a `<project_metadata>` block from the current metadata; with empty metadata the block is also empty. `loader.py` accepts the metadata and renders v2. Update the prompt log.
+- [x] **S5-008-B** Create `prompts/estimation/v2/` (D6). `system.j2` gets a `<project_metadata>` block from the current metadata; with empty metadata the block is also empty. `loader.py` accepts the metadata and renders v2. Update the prompt log.
 - [ ] **S5-009-B** Metadata extractor (D2): its own prompt in `prompts/metadata_extraction/v1/` (D6) with its own loader function and active version, a call through the adapters with a structured output of `ProjectMetadata`, and a merge rule (new non-empty values overwrite, technologies are united without duplicates). Fails open. Its LLM call is logged and costed like the others.
 
 ### Frontend
