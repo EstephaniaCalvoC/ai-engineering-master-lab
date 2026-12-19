@@ -51,7 +51,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 
 ### Attachments
 
-- [ ] **S5-007-B** (Path B, D1) Add `python-multipart` (if missing), `pypdf` and `python-docx`. New `app/services/attachments.py`: extract text from PDF and DOCX, reject other types, enforce the limits (D8), and return text blocks. The text is appended to the transcript with `--- attachment: filename.pdf ---` separators. Extraction runs in a thread (`asyncio.to_thread`) so it does not block the event loop.
+- [x] **S5-007-B** (Path B, D1) Add `python-multipart` (if missing), `pypdf` and `python-docx`. New `app/services/attachments.py`: extract text from PDF and DOCX, reject other types, enforce the limits (D8), and return text blocks. The text is appended to the transcript with `--- attachment: filename.pdf ---` separators. Extraction runs in a thread (`asyncio.to_thread`) so it does not block the event loop.
 
 ### Prompts and metadata
 

@@ -46,6 +46,14 @@ class ServiceSettings(BaseSettings):
     # Older turns are dropped; the project metadata is not affected.
     MAX_TURNS: int = Field(default=6, ge=1)
 
+    # Limits for the files attached to a session estimate
+    ATTACHMENT_MAX_FILES: int = Field(default=5, ge=1)
+    ATTACHMENT_MAX_FILE_BYTES: int = Field(default=5 * 1024 * 1024, gt=0)
+    ATTACHMENT_MAX_TOTAL_BYTES: int = Field(default=10 * 1024 * 1024, gt=0)
+    # Characters of text extracted from all the files together, since the text goes into
+    # the prompt
+    ATTACHMENT_MAX_TEXT_CHARS: int = Field(default=40_000, gt=0)
+
     # JSON file with the price of each allowed model, read again when it changes
     MODEL_PRICES_FILE: Path = DEFAULT_PRICES_FILE
 

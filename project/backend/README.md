@@ -66,6 +66,7 @@ backend/
 │   ├── services/
 │   │   ├── estimation.py        ← The estimate flow: cache, LLM, fallback, logs
 │   │   ├── estimate_cache.py    ← Exact-match cache over Redis (key, TTL, validation)
+│   │   ├── attachments.py       ← Text extraction from PDF and Word attachments
 │   │   ├── sessions.py          ← Conversation sessions: history window and project metadata
 │   │   ├── narrative.py         ← The estimate as text, at the requested level
 │   │   └── llm/                 ← Provider adapters behind one interface
@@ -190,6 +191,10 @@ The Redis service uses the image `redis/redis-stack-server:7.4.0-v8`, which incl
 | `MAX_OUTPUT_TOKENS` | No | Maximum output tokens per LLM reply. Must not be greater than `16000`, since some OpenAI models reject larger values. Defaults to `16000`. |
 | `LLM_MAX_RETRIES` | No | Number of automatic retries on transient errors (408, 409, 429, 5xx, timeouts, connection errors), made by the LiteLLM `Router`. It also retries an OpenAI 403, and a non-streaming reply that isn't JSON. After the last failed retry it waits again before raising the error, so a fallback starts later. With a `Retry-After` header of up to 60 s, it waits that long. Defaults to `2`. Set to `0` to disable retries. |
 | `MAX_TURNS` | No | Turns kept in each conversation session's history (one turn is a user message plus the assistant reply). Older turns are dropped; the project metadata is kept apart and is not affected. Defaults to `6`, minimum `1`. |
+| `ATTACHMENT_MAX_FILES` | No | Most files in one session estimate. More is rejected with `413`. Defaults to `5`. |
+| `ATTACHMENT_MAX_FILE_BYTES` | No | Largest single attachment, in bytes. Defaults to `5242880` (5 MB). |
+| `ATTACHMENT_MAX_TOTAL_BYTES` | No | Largest sum of all attachments, in bytes. Defaults to `10485760` (10 MB). |
+| `ATTACHMENT_MAX_TEXT_CHARS` | No | Most characters of text extracted from all the attachments together, because that text goes into the prompt. Defaults to `40000`. |
 | `REDIS_URL` | No | Redis URL for the exact-match estimate cache, such as `redis://127.0.0.1:6379/0` or `rediss://` for TLS. It can hold a password, so keep it in `.env`. Empty (the default) turns the cache off. Must start with `redis://` or `rediss://`. See [Exact-match cache](#exact-match-cache). |
 | `CACHE_TTL_SECONDS` | No | How long a cached estimate is kept, in seconds. Defaults to `86400` (24 hours). The cache key ignores the model and provider, so this also bounds how long an answer from an old model can be served. Must be greater than `0`. |
 | `SEMANTIC_CACHE_MODE` | No | `off` (default), `log_only` or `on`. The semantic cache is checked after an exact-match miss. `log_only` logs the nearest stored estimate and its distance (`semantic_cache_lookup`) but never serves it. Needs `REDIS_URL` (Redis Stack) and the embedding key. A hit has `source: "semantic_cache"`. |
