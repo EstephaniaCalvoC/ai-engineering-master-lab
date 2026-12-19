@@ -9,7 +9,12 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from api_client import ApiClientError, create_estimate, create_session
+from api_client import (
+    SESSION_NOT_FOUND,
+    ApiClientError,
+    create_session,
+    create_session_estimate,
+)
 from estimate import (
     DETAIL_LEVELS,
     OUTPUT_FORMATS,
@@ -47,7 +52,7 @@ API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
 # Secret: never show it, log it or put it in st.session_state
 BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "").strip()
 
-# The backend's limits on the description (EstimationRequest in the backend schema)
+# The backend's limits on the transcript (the same as the description of EstimationRequest)
 DESCRIPTION_MIN = 20
 DESCRIPTION_MAX = 2000
 DEFAULT_PROJECT_TYPE = "web_saas"
@@ -76,6 +81,7 @@ ESTIMATE_STATE_KEYS = (
     "min_weeks",
     "max_weeks",
     "description",
+    "attachments",
     "project_type",
     "detail_level",
 )
@@ -271,27 +277,49 @@ def start_editing() -> None:
 def generate_estimate() -> None:
     """Send the form to the backend. On success, open the estimate; on failure, show why."""
     description = st.session_state.description
-    # The same rule as the backend, so a short description does not cost a call
+    # The same rule as the backend, so a short transcript does not cost a call
     if len(description) < DESCRIPTION_MIN:
         st.session_state.estimate_error = (
-            f"The description must have at least {DESCRIPTION_MIN} characters."
+            f"The transcript must have at least {DESCRIPTION_MIN} characters."
         )
         st.session_state.estimate_requested = False
-        return
+        # A rerun draws the submit button enabled again; the error stays in the state
+        st.rerun()
+    if st.session_state.session_id is None:
+        # ensure_session() could not open one on this run, and its warning is on screen
+        st.session_state.estimate_error = (
+            "There is no conversation with the backend yet. Try again in a moment."
+        )
+        st.session_state.estimate_requested = False
+        # A rerun draws the submit button enabled again; the error stays in the state
+        st.rerun()
+    files = st.session_state.get("attachments") or []
     try:
         with st.spinner("Generating the estimate..."):
-            result = create_estimate(
+            result = create_session_estimate(
                 API_BASE_URL,
-                description=description,
+                session_id=st.session_state.session_id,
+                transcript=description,
                 project_type=st.session_state.project_type,
                 detail_level=st.session_state.detail_level,
                 output_format=st.session_state.output_format,
+                attachments=[(f.name, f.getvalue(), f.type) for f in files],
                 api_key=BACKEND_API_KEY,
             )
     except ApiClientError as exc:
-        st.session_state.estimate_error = str(exc)
+        if exc.code == SESSION_NOT_FOUND:
+            # The backend forgot the conversation, for example after a restart. The rerun
+            # below opens a new one (ensure_session); its history and metadata are gone.
+            st.session_state.session_id = None
+            st.session_state.estimate_error = (
+                "The conversation was lost, for example after a backend restart. "
+                "A new one was started: send your message again."
+            )
+        else:
+            st.session_state.estimate_error = str(exc)
         st.session_state.estimate_requested = False
-        return
+        # A rerun draws the submit button enabled again; the error stays in the state
+        st.rerun()
     record_metadata(result)
     if result.get("status") == "out_of_scope":
         # Stay on the form, with the description kept, so the user can add detail
@@ -302,6 +330,7 @@ def generate_estimate() -> None:
     st.session_state.result = result
     st.session_state.submitted_request = {
         "description": description,
+        "attachments": [f.name for f in files],
         "project_type": st.session_state.project_type,
         "output_format": st.session_state.output_format,
         "detail_level": st.session_state.detail_level,
@@ -643,14 +672,22 @@ def show_form() -> None:
     )
     with st.form("estimate_form"):
         st.text_area(
-            "Project description",
+            "Transcript",
             key="description",
             height=220,
             max_chars=DESCRIPTION_MAX,
             help=(
                 f"Between {DESCRIPTION_MIN} and {DESCRIPTION_MAX} characters. Describe "
-                "the scope, the stack, the integrations and any deadline."
+                "the scope, the stack, the integrations and any deadline. Each estimate "
+                "continues the same conversation."
             ),
+        )
+        st.file_uploader(
+            "Attachments (optional)",
+            type=["pdf", "docx"],
+            accept_multiple_files=True,
+            key="attachments",
+            help="PDF or Word files. Their text is added to the transcript.",
         )
         left, right = st.columns(2)
         left.selectbox(
@@ -705,6 +742,8 @@ def show_request(request: dict) -> None:
     """The form's answers: a tag for each choice, and the description as a quote."""
     st.markdown(" ".join(f":gray-badge[{tag}]" for tag in request_tags(request)))
     st.markdown(quote_markdown(request["description"]))
+    if request.get("attachments"):
+        st.caption("Attachments: " + ", ".join(request["attachments"]))
 
 
 def show_estimate_page() -> None:

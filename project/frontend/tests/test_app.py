@@ -87,11 +87,13 @@ def backend(monkeypatch):
 
     monkeypatch.setattr(api_client, "create_session", create_session)
 
-    def create_estimate(base_url, **kwargs):
+    def create_session_estimate(base_url, **kwargs):
         fake.calls.append(kwargs)
         if fake.error is not None:
             raise fake.error
         reply = copy.deepcopy(fake.reply)
+        reply.setdefault("project_metadata", {})
+        reply.setdefault("turn_number", 1)
         # As the backend does: the format comes from the request, and only the narrative
         # keeps the level that was asked for
         reply["output_format"] = kwargs["output_format"]
@@ -102,7 +104,7 @@ def backend(monkeypatch):
         )
         return reply
 
-    monkeypatch.setattr(api_client, "create_estimate", create_estimate)
+    monkeypatch.setattr(api_client, "create_session_estimate", create_session_estimate)
     return fake
 
 
@@ -134,7 +136,7 @@ def submit(at: AppTest, description: str = DESCRIPTION, **fields) -> None:
 
 
 def all_text(at: AppTest) -> list[str]:
-    return [element.value for element in at.markdown + at.caption + at.text]
+    return [e.value for group in (at.markdown, at.caption, at.text) for e in group]
 
 
 def test_home_leads_to_the_form(backend):
@@ -167,7 +169,7 @@ def test_short_description_is_not_sent(backend):
 
     assert backend.calls == []
     assert [e.value for e in at.error] == [
-        "The description must have at least 20 characters."
+        "The transcript must have at least 20 characters."
     ]
 
 
@@ -179,7 +181,9 @@ def test_form_values_are_sent_to_the_backend(backend):
 
     assert backend.calls == [
         {
-            "description": DESCRIPTION,
+            "session_id": backend.session_id,
+            "transcript": DESCRIPTION,
+            "attachments": [],
             "project_type": "mobile_app",
             # Not asked for, so the default is sent: the backend ignores it here
             "detail_level": "detailed",
@@ -469,3 +473,93 @@ def test_session_failure_is_shown_and_retried_on_the_next_run(backend):
 
     assert at.session_state["session_id"] == backend.session_id
     assert not at.warning
+
+
+def test_form_has_a_pdf_and_word_uploader_for_several_files(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    uploader = at.file_uploader(key="attachments")
+
+    assert uploader.accept_multiple_files
+    assert {t.lstrip(".") for t in uploader.allowed_type} == {"pdf", "docx"}
+
+
+def test_attached_files_are_sent_and_their_names_are_shown(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    at.file_uploader(key="attachments").set_value(
+        [
+            ("spec.pdf", b"%PDF-data", "application/pdf"),
+            ("scope.docx", b"PK-data", "application/octet-stream"),
+        ]
+    )
+
+    submit(at)
+
+    assert backend.calls[0]["attachments"] == [
+        ("spec.pdf", b"%PDF-data", "application/pdf"),
+        ("scope.docx", b"PK-data", "application/octet-stream"),
+    ]
+    assert "Attachments: spec.pdf, scope.docx" in all_text(at)
+    assert not at.exception
+
+
+def test_attachment_error_names_the_file_and_keeps_the_form(backend):
+    backend.error = ApiClientError(
+        "Request failed (415): notes.pdf: only PDF and Word files", "attachment_error"
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert [e.value for e in at.error] == [
+        "Request failed (415): notes.pdf: only PDF and Word files"
+    ]
+    assert at.text_area(key="description").value == DESCRIPTION
+
+
+def test_lost_session_is_reported_and_a_new_one_is_opened_at_once(backend):
+    backend.error = ApiClientError(
+        "Request failed (404): Session not found.", "session_not_found"
+    )
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    backend.session_id = "99999999-2222-4333-8444-555555555555"
+
+    submit(at)
+
+    assert "The conversation was lost" in at.error[0].value
+    assert backend.session_calls == 2
+    assert at.session_state["session_id"] == backend.session_id
+
+    # The same form can be sent again, now to the new conversation
+    backend.error = None
+    button(at, "Generate estimate").click().run()
+
+    assert backend.calls[-1]["session_id"] == backend.session_id
+    assert not at.error
+
+
+def test_no_session_blocks_the_send_with_a_message(backend):
+    backend.session_error = ApiClientError("Could not reach the backend.")
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at)
+
+    assert backend.calls == []
+    assert "no conversation" in at.error[0].value
+
+
+def test_new_estimation_continues_the_same_conversation(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    button(at, "New estimation").click().run()
+    submit(at, description="Now add online payments to the booking portal.")
+
+    assert [c["session_id"] for c in backend.calls] == [backend.session_id] * 2
+    assert backend.session_calls == 1
