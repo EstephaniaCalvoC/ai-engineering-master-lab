@@ -113,3 +113,40 @@ def test_mock_adapter_invents_usage():
 
 def generate_default(adapter):
     return asyncio.run(adapter.generate("s", "u", EstimationOutputData))
+
+
+def test_vague_marker_gives_a_confidence_the_guardrail_rejects():
+    from app.guardrails.output import is_out_of_scope
+
+    result = generate(make_adapter(), "Something [[mock:vague]]")
+
+    assert is_out_of_scope(result.data)
+
+
+def test_estimate_without_the_vague_marker_is_in_scope():
+    from app.guardrails.output import is_out_of_scope
+
+    assert not is_out_of_scope(generate(make_adapter()).data)
+
+
+def test_a_later_turn_has_more_hours_than_the_first():
+    first = generate(make_adapter(3)).data
+    history = [user("first"), {"role": "assistant", "content": "reply"}]
+
+    later = asyncio.run(
+        make_adapter(3).generate("s", "u", EstimationOutputData, history)
+    ).data
+
+    assert later.task_hours == first.task_hours + 4 * sum(
+        len(phase.tasks) for phase in first.phases
+    )
+    assert "Turn 2" in later.confidence_reason
+
+
+def test_attachment_names_appear_in_an_assumption():
+    message = "A portal.\n\n--- attachment: spec.pdf ---\nSome text"
+
+    result = generate(make_adapter(), message)
+
+    assert any("spec.pdf" in a for p in result.data.phases for a in p.assumptions)
+    assert "1 attachment(s)" in result.data.confidence_reason

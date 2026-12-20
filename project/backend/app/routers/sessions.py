@@ -9,7 +9,6 @@ from app.routers.auth import require_api_key
 from app.routers.errors import input_blocked_error, llm_http_error
 from app.schemas.estimation import (
     DESCRIPTION_MAX_LENGTH,
-    DESCRIPTION_MIN_LENGTH,
     DetailLevel,
     EstimationRequest,
     OutputFormat,
@@ -69,10 +68,7 @@ async def _read_attachments(files: list[UploadFile]) -> list[Attachment]:
 )
 async def estimate_in_session(
     session_id: str,
-    transcript: Annotated[
-        str,
-        Form(min_length=DESCRIPTION_MIN_LENGTH, max_length=DESCRIPTION_MAX_LENGTH),
-    ],
+    transcript: Annotated[str, Form(max_length=DESCRIPTION_MAX_LENGTH)] = "",
     attachments: Annotated[list[UploadFile] | None, File()] = None,
     project_type: Annotated[ProjectType, Form()] = ProjectType.WEB_SAAS,
     detail_level: Annotated[DetailLevel, Form()] = DetailLevel.DETAILED,
@@ -82,6 +78,13 @@ async def estimate_in_session(
     if session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Session not found."
+        )
+    # Both are optional, but a turn needs at least one of them. There is no minimum
+    # length: a follow-up can be a single file or a short correction.
+    if not transcript.strip() and not attachments:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Send a message, an attachment or both.",
         )
 
     try:
@@ -94,13 +97,16 @@ async def estimate_in_session(
             detail={"filename": exc.filename, "message": exc.message},
         ) from exc
 
-    request = EstimationRequest(
-        description=transcript,
+    user_text = append_to_transcript(transcript, extracted)
+    # Not validated on purpose: the description limits (a minimum, and a maximum that the
+    # attachments exceed) do not apply to the text of a turn. The fields are already
+    # validated by the form parameters.
+    request = EstimationRequest.model_construct(
+        description=user_text,
         project_type=project_type,
         detail_level=detail_level,
         output_format=output_format,
     )
-    user_text = append_to_transcript(transcript, extracted) if extracted else transcript
     try:
         return await generate_session_estimate(
             session, request, user_text, attachment_count=len(extracted)

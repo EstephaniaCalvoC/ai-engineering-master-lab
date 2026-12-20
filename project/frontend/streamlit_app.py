@@ -55,8 +55,8 @@ API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
 # Secret: never show it, log it or put it in st.session_state
 BACKEND_API_KEY = os.getenv("BACKEND_API_KEY", "").strip()
 
-# The backend's limits on the transcript (the same as the description of EstimationRequest)
-DESCRIPTION_MIN = 20
+# The backend's limit on the text of a message. There is no minimum: a turn needs a
+# message, an attachment or both.
 DESCRIPTION_MAX = 2000
 DEFAULT_PROJECT_TYPE = "web_saas"
 DEFAULT_OUTPUT_FORMAT = "narrative"
@@ -85,6 +85,7 @@ ESTIMATE_STATE_KEYS = (
     "max_weeks",
     "description",
     "attachments",
+    "followup_round",
     "project_type",
     "detail_level",
 )
@@ -94,6 +95,7 @@ ESTIMATE_STATE_PREFIXES = (
     "delete_phase_",
     "team_",
     "metadata_",
+    "followup_",
 )
 
 # The backend's key check and the app's screens need the same session state, so these
@@ -118,6 +120,9 @@ st.session_state.setdefault("phases", [])
 # The rate, people and part-time of each role. Kept apart from the widgets, because
 # Streamlit forgets a widget's value when it is not drawn, as when a role has no tasks.
 st.session_state.setdefault("team_settings", {})
+# The follow-up form of the estimate page is keyed by this number. Raising it gives the
+# form new, empty widgets, because a widget's value cannot be reset once it is drawn.
+st.session_state.setdefault("followup_round", 0)
 st.session_state.setdefault("estimate_requested", False)
 st.session_state.setdefault("estimate_error", None)
 # Message for a description the backend found too vague to estimate
@@ -134,6 +139,10 @@ st.session_state.setdefault("session_error", None)
 st.session_state.setdefault("project_metadata", {})
 # Turns the backend saved in this conversation. 0 means the conversation is empty.
 st.session_state.setdefault("turn_number", 0)
+# What the user sent in this conversation, one entry for each turn the backend saved:
+# {"text": ..., "attachments": [names]}. Like the metadata, it belongs to the
+# conversation, so "New estimation" keeps it.
+st.session_state.setdefault("conversation", [])
 
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
 # and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
@@ -206,6 +215,7 @@ def start_new_conversation() -> None:
     clear_estimate_state()
     st.session_state.project_metadata = {}
     st.session_state.turn_number = 0
+    st.session_state.conversation = []
     st.session_state.session_id = None
     st.session_state.session_error = None
     st.session_state.screen = FORM
@@ -299,14 +309,25 @@ def start_editing() -> None:
     st.session_state.screen = EDIT
 
 
-def generate_estimate() -> None:
-    """Send the form to the backend. On success, open the estimate; on failure, show why."""
-    description = st.session_state.description
-    # The same rule as the backend, so a short transcript does not cost a call
-    if len(description) < DESCRIPTION_MIN:
-        st.session_state.estimate_error = (
-            f"The transcript must have at least {DESCRIPTION_MIN} characters."
-        )
+def generate_estimate(followup: bool = False) -> None:
+    """Send the next message of the conversation. On success, open the estimate; on
+    failure, show why.
+
+    The message comes from the form, or, with `followup`, from the form of the estimate
+    page. A follow-up keeps the choices of the estimate it continues.
+    """
+    if followup:
+        round_ = st.session_state.followup_round
+        text_key, files_key = f"followup_text_{round_}", f"followup_files_{round_}"
+        options = st.session_state.submitted_request
+    else:
+        text_key, files_key = "description", "attachments"
+        options = st.session_state
+    description = st.session_state.get(text_key, "")
+    files = st.session_state.get(files_key) or []
+    # The same rule as the backend, so an empty turn does not cost a call
+    if not description.strip() and not files:
+        st.session_state.estimate_error = "Write a message, attach a file, or both."
         st.session_state.estimate_requested = False
         # A rerun draws the submit button enabled again; the error stays in the state
         st.rerun()
@@ -318,16 +339,15 @@ def generate_estimate() -> None:
         st.session_state.estimate_requested = False
         # A rerun draws the submit button enabled again; the error stays in the state
         st.rerun()
-    files = st.session_state.get("attachments") or []
     try:
         with st.spinner("Generating the estimate..."):
             result = create_session_estimate(
                 API_BASE_URL,
                 session_id=st.session_state.session_id,
                 transcript=description,
-                project_type=st.session_state.project_type,
-                detail_level=st.session_state.detail_level,
-                output_format=st.session_state.output_format,
+                project_type=options["project_type"],
+                detail_level=options["detail_level"],
+                output_format=options["output_format"],
                 attachments=[(f.name, f.getvalue(), f.type) for f in files],
                 api_key=BACKEND_API_KEY,
             )
@@ -338,6 +358,7 @@ def generate_estimate() -> None:
             st.session_state.session_id = None
             st.session_state.project_metadata = {}
             st.session_state.turn_number = 0
+            st.session_state.conversation = []
             st.session_state.estimate_error = (
                 "The conversation was lost, for example after a backend restart. "
                 "A new one was started: send your message again."
@@ -351,19 +372,22 @@ def generate_estimate() -> None:
     st.session_state.project_metadata = result.get("project_metadata") or {}
     st.session_state.turn_number = result.get("turn_number", 0)
     if result.get("status") == "out_of_scope":
-        # Stay on the form, with the description kept, so the user can add detail
+        # Stay on this page, with the text kept, so the user can add detail
         st.session_state.estimate_notice = result["estimation"]
         st.session_state.estimate_requested = False
         st.rerun()
     data = result["estimation_output_data"]
     st.session_state.result = result
     st.session_state.submitted_request = {
-        "description": description,
-        "attachments": [f.name for f in files],
-        "project_type": st.session_state.project_type,
-        "output_format": st.session_state.output_format,
-        "detail_level": st.session_state.detail_level,
+        "project_type": options["project_type"],
+        "output_format": options["output_format"],
+        "detail_level": options["detail_level"],
     }
+    st.session_state.conversation.append(
+        {"text": description, "attachments": [f.name for f in files]}
+    )
+    # Empty widgets for the next follow-up
+    st.session_state.followup_round += 1
     st.session_state.draft = initial_draft(data)
     st.session_state.team_settings = team_settings(data)
     st.session_state.screen = ESTIMATE
@@ -707,9 +731,9 @@ def show_form() -> None:
             height=220,
             max_chars=DESCRIPTION_MAX,
             help=(
-                f"Between {DESCRIPTION_MIN} and {DESCRIPTION_MAX} characters. Describe "
-                "the scope, the stack, the integrations and any deadline. Each estimate "
-                "continues the same conversation."
+                f"Up to {DESCRIPTION_MAX} characters. Describe the scope, the stack, "
+                "the integrations and any deadline. Optional if you attach a file. Each "
+                "estimate continues the same conversation."
             ),
         )
         st.file_uploader(
@@ -717,7 +741,7 @@ def show_form() -> None:
             type=["pdf", "docx"],
             accept_multiple_files=True,
             key="attachments",
-            help="PDF or Word files. Their text is added to the transcript.",
+            help="PDF or Word files. Their text is added to the transcript. Optional if you write a message.",
         )
         left, right = st.columns(2)
         left.selectbox(
@@ -800,11 +824,57 @@ def show_project_metadata() -> None:
 
 
 def show_request(request: dict) -> None:
-    """The form's answers: a tag for each choice, and the description as a quote."""
+    """The choices of the estimate as tags, and everything the user has sent in this
+    conversation, oldest first, each message as a quote."""
     st.markdown(" ".join(f":gray-badge[{tag}]" for tag in request_tags(request)))
-    st.markdown(quote_markdown(request["description"]))
-    if request.get("attachments"):
-        st.caption("Attachments: " + ", ".join(request["attachments"]))
+    turns = st.session_state.conversation
+    for number, turn in enumerate(turns, 1):
+        if len(turns) > 1:
+            st.caption(f"Message {number}")
+        if turn["text"].strip():
+            st.markdown(quote_markdown(turn["text"]))
+        if turn["attachments"]:
+            st.caption("Attachments: " + ", ".join(turn["attachments"]))
+
+
+def show_followup_form() -> None:
+    """Adds to the conversation from the estimate page: more text or files, sent as the
+    next turn. The backend remembers the earlier turns, so only the new information is
+    needed."""
+    round_ = st.session_state.followup_round
+    st.subheader("Add more information", anchor=False)
+    with st.form("followup_form"):
+        st.text_area(
+            "Message",
+            key=f"followup_text_{round_}",
+            height=140,
+            max_chars=DESCRIPTION_MAX,
+            help=(
+                f"Up to {DESCRIPTION_MAX} characters. Say what changed or what was "
+                "missing. Optional if you attach a file. The earlier messages are "
+                "remembered."
+            ),
+        )
+        st.file_uploader(
+            "Attachments (optional)",
+            type=["pdf", "docx"],
+            accept_multiple_files=True,
+            key=f"followup_files_{round_}",
+            help="PDF or Word files. Their text is added to the message. Optional if you write a message.",
+        )
+        st.form_submit_button(
+            "Update estimate",
+            type="primary",
+            on_click=request_estimate,
+            disabled=st.session_state.estimate_requested,
+        )
+    st.caption("A new estimate replaces this one and discards your edits to it.")
+    if st.session_state.estimate_requested:
+        generate_estimate(followup=True)
+    if st.session_state.estimate_error:
+        st.error(st.session_state.estimate_error)
+    if st.session_state.estimate_notice:
+        st.warning(st.session_state.estimate_notice)
 
 
 def show_estimate_page() -> None:
@@ -820,6 +890,7 @@ def show_estimate_page() -> None:
         on_click=start_editing,
         help="Opens the editable estimate. Your edits are kept until you start a new one.",
     )
+    show_followup_form()
 
 
 def show_edit_page() -> None:

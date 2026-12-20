@@ -172,6 +172,7 @@ async def extract_attachments(
 
 
 def append_to_transcript(transcript: str, extracted: list[ExtractedAttachment]) -> str:
-    """The transcript followed by one `--- attachment: name ---` block per file."""
+    """The transcript followed by one `--- attachment: name ---` block per file. The
+    transcript can be empty, when the turn is only files."""
     blocks = [f"--- attachment: {item.filename} ---\n{item.text}" for item in extracted]
-    return "\n\n".join([transcript, *blocks])
+    return "\n\n".join(part for part in [transcript.strip(), *blocks] if part)

@@ -187,6 +187,9 @@ To simulate a failure, include one of these markers in the description:
 | `[[mock:rate_limited]]` | `429` |
 | `[[mock:unavailable]]` | `503` |
 | `[[mock:invalid]]` | `502` |
+| `[[mock:vague]]` | `200` with `status: out_of_scope` (low confidence), to try adding more detail |
+
+In a session, the mock estimate reacts to the turn: the hours grow with each earlier turn, and the names of the attached files appear in an assumption, so you can see that a follow-up knew about the first message.
 
 A failed request is not cached, so the same description with the marker removed calls the mock again.
 
@@ -444,7 +447,7 @@ Calls of a request that fails completely are not returned: the HTTP errors have 
 
 | Field | Type | Rules |
 |-------|------|-------|
-| `transcript` | string | 20 to 2000 characters, the same limits as `description`. The new message of the conversation. |
+| `transcript` | string | Optional, up to 2000 characters, with no minimum. The new message of the conversation. A turn needs a `transcript`, an attachment or both; with neither the answer is `422`. |
 | `attachments` | files, optional | PDF (`application/pdf`) or Word (`.docx`) files. At most `ATTACHMENT_MAX_FILES`, each up to `ATTACHMENT_MAX_FILE_BYTES`, together up to `ATTACHMENT_MAX_TOTAL_BYTES`, and at most `ATTACHMENT_MAX_TEXT_CHARS` characters of text. |
 | `project_type` | enum | Optional. Same values as `/estimate`. Defaults to `web_saas`. |
 | `detail_level` | enum | Optional. Defaults to `detailed`. |
@@ -467,7 +470,7 @@ Errors are those of `/estimate`, plus the ones of the attachments. Each attachme
 | `404` | Unknown `session_id`, for example after a restart. |
 | `413` | Too many files, a file or the files together too large, or too much extracted text. |
 | `415` | A file that is not a PDF or a `.docx`. The type is checked from the content too, not only the name. |
-| `422` | The transcript length or an enum is wrong, or a file is corrupt, encrypted or has no text. |
+| `422` | There is no transcript and no attachment, the transcript is too long, an enum is wrong, or a file is corrupt, encrypted or has no text. |
 
 Example session turn:
 
@@ -477,7 +480,7 @@ SESSION_ID=$(curl -s -X POST http://127.0.0.1:8001/api/v1/sessions \
 
 curl -X POST "http://127.0.0.1:8001/api/v1/sessions/$SESSION_ID/estimate" \
   -H "X-API-Key: $BACKEND_API_KEY" \
-  -F 'transcript=<at least 20 characters describing the project>' \
+  -F 'transcript=<optional text; send it, an attachment or both>' \
   -F 'output_format=narrative' \
   -F 'attachments=@spec.pdf'
 ```

@@ -161,16 +161,39 @@ def test_detail_level_is_asked_only_for_the_narrative(backend):
     assert "detail_level" not in [s.key for s in at.selectbox]
 
 
-def test_short_description_is_not_sent(backend):
+def test_nothing_to_send_is_not_sent(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
 
-    submit(at, description="Too short")
+    submit(at, description="  ")
 
     assert backend.calls == []
-    assert [e.value for e in at.error] == [
-        "The transcript must have at least 20 characters."
+    assert [e.value for e in at.error] == ["Write a message, attach a file, or both."]
+
+
+def test_a_short_message_is_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+
+    submit(at, description="Add SSO")
+
+    assert backend.calls[0]["transcript"] == "Add SSO"
+
+
+def test_files_alone_are_sent_from_the_form(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    at.file_uploader(key="attachments").set_value(
+        [("spec.pdf", b"%PDF-data", "application/pdf")]
+    )
+
+    submit(at, description="")
+
+    assert backend.calls[0]["transcript"] == ""
+    assert backend.calls[0]["attachments"] == [
+        ("spec.pdf", b"%PDF-data", "application/pdf")
     ]
+    assert "Attachments: spec.pdf" in all_text(at)
 
 
 def test_form_values_are_sent_to_the_backend(backend):
@@ -703,3 +726,189 @@ def test_new_conversation_keeps_working_when_the_backend_is_down(backend):
     assert at.session_state["session_id"] is None
     assert any("Could not start a conversation" in w.value for w in at.warning)
     assert at.session_state["project_metadata"] == {}
+
+
+FOLLOWUP = "The clinics also need online payments with Stripe."
+
+
+def send_followup(at: AppTest, text: str = FOLLOWUP, round_: int = 0) -> None:
+    at.text_area(key=f"followup_text_{round_}").input(text)
+    button(at, "Update estimate").click().run()
+
+
+def test_estimate_page_offers_to_add_information(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    assert at.text_area(key="followup_text_1").value == ""
+    assert at.file_uploader(key="followup_files_1") is not None
+    assert "Update estimate" in [b.label for b in at.button]
+
+
+def test_followup_continues_the_conversation_with_the_same_choices(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at, output_format="line_items", project_type="mobile_app")
+
+    send_followup(at, round_=1)
+
+    assert len(backend.calls) == 2
+    assert backend.calls[1]["session_id"] == backend.session_id
+    assert backend.calls[1]["transcript"] == FOLLOWUP
+    assert backend.calls[1]["project_type"] == "mobile_app"
+    assert backend.calls[1]["output_format"] == "line_items"
+    assert backend.session_calls == 1
+    assert not at.exception
+
+
+def test_followup_shows_the_new_estimate_and_empties_the_form(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.reply = make_reply(estimation="## Second\n\nNow **200 hours**.\n")
+
+    send_followup(at, round_=1)
+
+    assert any("Now **200 hours**" in text for text in all_text(at))
+    assert at.text_area(key="followup_text_2").value == ""
+    assert at.session_state.screen == "estimate"
+
+
+def test_followup_files_are_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    at.file_uploader(key="followup_files_1").set_value(
+        [("spec.pdf", b"%PDF-data", "application/pdf")]
+    )
+
+    send_followup(at, round_=1)
+
+    assert backend.calls[1]["attachments"] == [
+        ("spec.pdf", b"%PDF-data", "application/pdf")
+    ]
+
+
+def test_empty_followup_is_not_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    send_followup(at, text="", round_=1)
+
+    assert len(backend.calls) == 1
+    assert [e.value for e in at.error] == ["Write a message, attach a file, or both."]
+
+
+def test_short_followup_is_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    send_followup(at, text="Add SSO", round_=1)
+
+    assert backend.calls[1]["transcript"] == "Add SSO"
+
+
+def test_followup_with_only_a_file_is_sent(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    at.file_uploader(key="followup_files_1").set_value(
+        [("spec.pdf", b"%PDF-data", "application/pdf")]
+    )
+
+    send_followup(at, text="", round_=1)
+
+    assert backend.calls[1]["transcript"] == ""
+    assert len(backend.calls[1]["attachments"]) == 1
+
+
+def test_every_message_of_the_conversation_is_shown_in_order(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    at.file_uploader(key="followup_files_1").set_value(
+        [("spec.pdf", b"%PDF-data", "application/pdf")]
+    )
+    send_followup(at, round_=1)
+    send_followup(at, text="And a mobile app too.", round_=2)
+
+    text = all_text(at)
+    assert text.index("Message 1") < text.index("Message 2") < text.index("Message 3")
+    assert quote_markdown(DESCRIPTION) in text
+    assert quote_markdown(FOLLOWUP) in text
+    assert quote_markdown("And a mobile app too.") in text
+    assert "Attachments: spec.pdf" in text
+
+
+def test_the_history_stays_after_a_new_estimation_and_goes_with_a_new_conversation(
+    backend,
+):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    button(at, "New estimation").click().run()
+    submit(at, description="Now add online payments to the booking portal.")
+    assert at.session_state.conversation[0]["text"] == DESCRIPTION
+    assert len(at.session_state.conversation) == 2
+
+    button(at, "New conversation").click().run()
+    assert at.session_state.conversation == []
+
+
+def test_a_vague_turn_is_not_added_to_the_history(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.reply = make_reply(
+        status="out_of_scope", estimation="More detail.", estimation_output_data=None
+    )
+
+    send_followup(at, round_=1)
+
+    assert len(at.session_state.conversation) == 1
+
+
+def test_followup_error_keeps_the_estimate_and_the_text(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.error = ApiClientError("Request failed (503): unavailable", "unavailable")
+
+    send_followup(at, round_=1)
+
+    assert [e.value for e in at.error] == ["Request failed (503): unavailable"]
+    assert at.text_area(key="followup_text_1").value == FOLLOWUP
+    assert at.session_state.screen == "estimate"
+
+
+def test_vague_followup_keeps_the_estimate_and_shows_the_notice(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.reply = make_reply(
+        status="out_of_scope",
+        estimation="Please add more detail.",
+        estimation_output_data=None,
+    )
+
+    send_followup(at, round_=1)
+
+    assert [w.value for w in at.warning] == ["Please add more detail."]
+    assert at.text_area(key="followup_text_1").value == FOLLOWUP
+    assert at.session_state.screen == "estimate"
+
+
+def test_new_estimation_clears_the_followup_form(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    at.text_area(key="followup_text_1").input(FOLLOWUP).run()
+
+    button(at, "New estimation").click().run()
+    submit(at)
+
+    assert at.text_area(key="followup_text_1").value == ""

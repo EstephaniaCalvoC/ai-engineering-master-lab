@@ -49,6 +49,12 @@ ERROR_MARKERS: dict[str, type[Exception]] = {
     "[[mock:unavailable]]": LLMUnavailable,
     "[[mock:invalid]]": LLMInvalidResponse,
 }
+# A marker that makes the estimate "too vague": low confidence, so the backend answers
+# out_of_scope and the client shows how to add more detail
+VAGUE_MARKER = "[[mock:vague]]"
+VAGUE_CONFIDENCE_PCT = 20
+# The line that opens each attachment in the text of a session turn (see attachments.py)
+ATTACHMENT_MARKER = "--- attachment:"
 # Streaming only: the reply stops partway with an error
 MID_STREAM_MARKER = "[[mock:mid_stream]]"
 
@@ -145,6 +151,15 @@ class MockAdapter(LLMAdapter):
         await asyncio.sleep(self.generate_delay)
         _raise_marked_error(user_message)
         estimate = self._random_estimate()
+        if VAGUE_MARKER in user_message:
+            estimate = estimate.model_copy(
+                update={
+                    "confidence_pct": VAGUE_CONFIDENCE_PCT,
+                    "confidence_reason": "[MOCK] The description is too vague",
+                }
+            )
+        else:
+            estimate = _with_context(estimate, user_message, history or [])
         return LLMResult(
             data=estimate,
             model=self.model,
@@ -222,6 +237,32 @@ class MockAdapter(LLMAdapter):
             confidence_pct=80,
             confidence_reason="[MOCK] The description is clear enough",
         )
+
+
+def _with_context(
+    estimate: EstimationOutputData, user_message: str, history: list[Message]
+) -> EstimationOutputData:
+    """Makes the estimate show what the turn had: the hours grow with each earlier turn,
+    and the attachments are named in an assumption. It is still invented, but a client
+    can see that the second turn knew about the first and that the files arrived."""
+    earlier_turns = len(history) // 2
+    if earlier_turns:
+        for phase in estimate.phases:
+            for task in phase.tasks:
+                task.hours += 4 * earlier_turns
+    files = re.findall(
+        rf"^{re.escape(ATTACHMENT_MARKER)} (.+?) ---$", user_message, re.MULTILINE
+    )
+    if files:
+        estimate.phases[0].assumptions.append(
+            f"[MOCK] Uses the attached file(s): {', '.join(files)}"
+        )
+    reason = f"[MOCK] Turn {earlier_turns + 1}"
+    if files:
+        reason += f", {len(files)} attachment(s)"
+    return estimate.model_copy(
+        update={"confidence_reason": f"{reason}: the description is clear enough"}
+    )
 
 
 def _invented_usage(prompt: str, reply: str) -> TokenUsage:

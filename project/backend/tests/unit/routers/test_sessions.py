@@ -137,9 +137,36 @@ def test_missing_api_key_is_401(client, session_id):
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("transcript", ["short", "x" * 2001])
-def test_transcript_length_limits_are_422(client, fake, session_id, transcript):
-    assert post_turn(client, session_id, transcript=transcript).status_code == 422
+def test_transcript_over_the_maximum_is_422(client, fake, session_id):
+    assert post_turn(client, session_id, transcript="x" * 2001).status_code == 422
+
+
+def test_a_short_transcript_is_accepted(client, fake, session_id):
+    assert post_turn(client, session_id, transcript="Add SSO").status_code == 200
+
+
+@pytest.mark.parametrize("transcript", ["", "   \n"])
+def test_a_turn_without_message_or_attachment_is_422(
+    client, fake, session_id, transcript
+):
+    response = post_turn(client, session_id, transcript=transcript)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "Send a message, an attachment or both."
+    assert fake.calls == []
+
+
+def test_an_attachment_alone_is_a_turn(client, fake, session_id):
+    files = [
+        ("attachments", ("spec.pdf", make_pdf("Needs SSO login"), "application/pdf"))
+    ]
+
+    response = post_turn(client, session_id, files=files, transcript="")
+
+    assert response.status_code == 200
+    user_message = fake.calls[0][1]
+    assert "--- attachment: spec.pdf ---" in user_message
+    assert "Needs SSO login" in user_message
 
 
 def test_pdf_text_reaches_the_prompt_after_the_separator(client, fake, session_id):
