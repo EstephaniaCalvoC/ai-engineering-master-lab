@@ -8,10 +8,9 @@ Describe a software project in a form and get an estimate you can edit, price in
 | `frontend/` | Streamlit app | [frontend/README.md](frontend/README.md) |
 | `backend/` | FastAPI service, with the Redis cache | [backend/README.md](backend/README.md) |
 
-## Session 04 Demo
+## Session 05 Demo
 
-https://github.com/user-attachments/assets/4af6ec7d-8a7a-4aee-a48f-2473dd6a8a0d
-
+https://github.com/user-attachments/assets/8881245a-3acc-479a-a6a1-bd9dbf0e6d7d
 
 ## Run with Docker Compose (dry run)
 
