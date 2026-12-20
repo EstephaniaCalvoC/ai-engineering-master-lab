@@ -172,34 +172,42 @@ def log_cache_failure(operation: str, exc: Exception) -> None:
     )
 
 
-def read_cache(request: EstimationRequest) -> CachedEstimate | None:
+def read_cache(
+    request: EstimationRequest, prompt_version: str = ACTIVE_PROMPT_VERSION
+) -> CachedEstimate | None:
     """Return the cached estimate, or None on a miss. A failing cache counts as a miss, so
     the request goes on to the LLM (S4-011)."""
     if cache is None:
         return None
     try:
-        return cache.get(request, ACTIVE_PROMPT_VERSION)
+        return cache.get(request, prompt_version)
     except (RedisError, ValidationError) as exc:
         # An invalid entry is a miss too: the next stored answer overwrites it
         log_cache_failure("get", exc)
         return None
 
 
-def write_cache(request: EstimationRequest, estimate: CachedEstimate) -> None:
+def write_cache(
+    request: EstimationRequest,
+    estimate: CachedEstimate,
+    prompt_version: str = ACTIVE_PROMPT_VERSION,
+) -> None:
     if cache is None:
         return
     try:
-        cache.set(request, ACTIVE_PROMPT_VERSION, estimate)
+        cache.set(request, prompt_version, estimate)
     except RedisError as exc:
         # The answer is already computed, so the caller still gets it
         log_cache_failure("set", exc)
 
 
-async def read_semantic(request: EstimationRequest) -> SemanticLookup:
+async def read_semantic(
+    request: EstimationRequest, prompt_version: str = ACTIVE_PROMPT_VERSION
+) -> SemanticLookup:
     """Look for a similar description. A failing semantic cache counts as a miss."""
     if semantic_cache is None:
         return MISS
-    lookup = await semantic_cache.lookup(request, ACTIVE_PROMPT_VERSION)
+    lookup = await semantic_cache.lookup(request, prompt_version)
     if lookup.distance is not None:
         # Only numbers: this is the data for tuning SEMANTIC_CACHE_MAX_DISTANCE
         logger.info(
@@ -214,12 +222,13 @@ async def read_semantic(request: EstimationRequest) -> SemanticLookup:
 
 
 async def write_semantic(
-    request: EstimationRequest, estimate: CachedEstimate, lookup: SemanticLookup
+    request: EstimationRequest,
+    estimate: CachedEstimate,
+    lookup: SemanticLookup,
+    prompt_version: str = ACTIVE_PROMPT_VERSION,
 ) -> None:
     if semantic_cache is not None:
-        await semantic_cache.store(
-            request, ACTIVE_PROMPT_VERSION, estimate, lookup.vector
-        )
+        await semantic_cache.store(request, prompt_version, estimate, lookup.vector)
 
 
 async def generate_estimation(request: EstimationRequest) -> dict:

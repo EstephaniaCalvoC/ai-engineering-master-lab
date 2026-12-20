@@ -4,8 +4,9 @@ It reuses the pieces of the stateless pipeline in `estimation.py` (adapters, fal
 re-prompts, guardrails, narrative) and adds the session: the history goes to the LLM, and
 after a valid reply the turn is saved and the project metadata is updated.
 
-Decisions: no cache (D3, the answer depends on the history and the metadata, which are not
-in the key), prompt v2 (D6), and one lock per session (D9).
+Decisions: prompt v2 (D6) and one lock per session (D9). The caches (exact and semantic) are
+used on the first turn only, when there is no history or metadata, so the answer depends on
+the description alone, which is what the key holds. Later turns always call the LLM.
 """
 
 from structlog.contextvars import bound_contextvars
@@ -16,6 +17,7 @@ from app.prompts.loader import render_estimation_prompt
 from app.schemas.estimation import DetailLevel, EstimationRequest
 from app.schemas.llm_call import LLMCallRecord
 from app.services import estimation
+from app.services.estimate_cache import CachedEstimate
 from app.services.metadata_extractor import extract_metadata
 from app.services.sessions import SavedTurn, Session, now
 
@@ -101,33 +103,71 @@ async def _run_turn(
     )
     history = session.history.messages
 
+    # The answer of a later turn depends on the history and the metadata, which are not in
+    # the key, so only the first turn of a session can be served from the caches
+    first_turn = not history and session.turn_number == 0
+    cached = None
+    semantic = estimation.MISS
+    if first_turn:
+        cached = estimation.read_cache(turn_request, SESSION_PROMPT_VERSION)
+        if cached is None:
+            semantic = await estimation.read_semantic(
+                turn_request, SESSION_PROMPT_VERSION
+            )
+            if semantic.is_hit:
+                cached = semantic.nearest
+
     fallback_used = False
     calls: list[LLMCallRecord | None] = []
-    try:
-        result = await estimation.generate_with_feedback(
-            estimation.llm, system_prompt, user_message, calls, history
+    if cached is not None:
+        # A hit makes no estimation call. The metadata call below still runs.
+        response = estimation.build_result(
+            turn_request,
+            cached.estimation_output_data,
+            source="semantic_cache" if semantic.is_hit else "cache",
+            model=cached.model,
+            provider=cached.provider,
+            fallback_used=False,
+            calls=calls,
+            prompt_version=SESSION_PROMPT_VERSION,
         )
-    except estimation.FALLBACK_ERRORS as exc:
-        if estimation.fallback_llm is None:
-            raise
-        estimation.log_fallback(exc)
-        calls.append(exc.call)
-        result = await estimation.generate_with_feedback(
-            estimation.fallback_llm, system_prompt, user_message, calls, history
-        )
-        fallback_used = True
-    calls.append(result.call)
+    else:
+        try:
+            result = await estimation.generate_with_feedback(
+                estimation.llm, system_prompt, user_message, calls, history
+            )
+        except estimation.FALLBACK_ERRORS as exc:
+            if estimation.fallback_llm is None:
+                raise
+            estimation.log_fallback(exc)
+            calls.append(exc.call)
+            result = await estimation.generate_with_feedback(
+                estimation.fallback_llm, system_prompt, user_message, calls, history
+            )
+            fallback_used = True
+        calls.append(result.call)
 
-    response = estimation.build_result(
-        turn_request,
-        result.data,
-        source="llm",
-        model=result.model,
-        provider=result.provider,
-        fallback_used=fallback_used,
-        calls=calls,
-        prompt_version=SESSION_PROMPT_VERSION,
-    )
+        if first_turn:
+            stored = CachedEstimate(
+                estimation_output_data=result.data,
+                model=result.model,
+                provider=result.provider,
+            )
+            estimation.write_cache(turn_request, stored, SESSION_PROMPT_VERSION)
+            await estimation.write_semantic(
+                turn_request, stored, semantic, SESSION_PROMPT_VERSION
+            )
+
+        response = estimation.build_result(
+            turn_request,
+            result.data,
+            source="llm",
+            model=result.model,
+            provider=result.provider,
+            fallback_used=fallback_used,
+            calls=calls,
+            prompt_version=SESSION_PROMPT_VERSION,
+        )
 
     metadata_updated = False
     # An out of scope reply is not a project fact: it is shown, but not remembered
