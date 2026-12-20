@@ -147,7 +147,12 @@ st.session_state.setdefault("conversation", [])
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
 # and hides the sidebar. With both, a collapsed sidebar stayed collapsed after our button
 # showed it again.
-st.set_page_config(page_title="Software Estimator", initial_sidebar_state="locked")
+# "wide" gives the estimate page and the editor the full width. The home page and the form
+# are drawn in a narrower column (see the end of this file), because a form that wide is
+# hard to read.
+st.set_page_config(
+    page_title="Software Estimator", layout="wide", initial_sidebar_state="locked"
+)
 
 # The backend only accepts printable ASCII keys, and other text cannot go in a header
 if not (
@@ -878,19 +883,25 @@ def show_followup_form() -> None:
 
 
 def show_estimate_page() -> None:
-    show_actions()
-    st.title("Proposed Estimation", anchor=False)
-    show_project_metadata()
-    show_request(st.session_state.submitted_request)
-    show_view(st.session_state.result)
-    st.button(
-        "Edit full estimation",
-        icon=":material/edit:",
-        type="primary",
-        on_click=start_editing,
-        help="Opens the editable estimate. Your edits are kept until you start a new one.",
-    )
-    show_followup_form()
+    """Two columns: the conversation on the left (actions, what we know, the messages and
+    the form to add to them) and the estimate on the right."""
+    conversation, estimate = st.columns([2, 3], gap="large")
+    with conversation:
+        show_actions()
+        show_project_metadata()
+        st.subheader("Conversation", anchor=False)
+        show_request(st.session_state.submitted_request)
+        show_followup_form()
+    with estimate:
+        st.title("Proposed Estimation", anchor=False)
+        show_view(st.session_state.result)
+        st.button(
+            "Edit full estimation",
+            icon=":material/edit:",
+            type="primary",
+            on_click=start_editing,
+            help="Opens the editable estimate. Your edits are kept until you start a new one.",
+        )
 
 
 def show_edit_page() -> None:
@@ -907,10 +918,14 @@ def show_edit_page() -> None:
             st.rerun()
 
 
-if st.session_state.screen == HOME:
-    show_home()
-elif st.session_state.screen == FORM:
-    show_form()
+if st.session_state.screen in (HOME, FORM):
+    # Side columns keep the single-column screens at a readable width
+    _, centered, _ = st.columns([1, 2, 1])
+    with centered:
+        if st.session_state.screen == HOME:
+            show_home()
+        else:
+            show_form()
 elif st.session_state.screen == ESTIMATE:
     show_estimate_page()
 else:
