@@ -78,12 +78,52 @@ def backend(monkeypatch):
     fake.session_calls = 0
     fake.session_error = None
     fake.session_id = "11111111-2222-4333-8444-555555555555"
+    # What the backend saved: the turns of each session, the latest worked on last
+    fake.sessions = {}
+    fake.list_error = None
+    fake.get_error = None
+    fake.get_calls = []
 
     def create_session(base_url, **kwargs):
         fake.session_calls += 1
         if fake.session_error is not None:
             raise fake.session_error
         return fake.session_id
+
+    def list_sessions(base_url, **kwargs):
+        if fake.list_error is not None:
+            raise fake.list_error
+        return [
+            {
+                "session_id": session_id,
+                "project_name": turns[-1]["reply"]["project_metadata"].get(
+                    "project_name"
+                ),
+                "first_message": turns[0]["text"],
+                "turn_number": len(turns),
+                "updated_at": "2026-12-20T10:00:00+00:00",
+            }
+            for session_id, turns in reversed(fake.sessions.items())
+        ]
+
+    def get_session(base_url, *, session_id, **kwargs):
+        fake.get_calls.append(session_id)
+        if fake.get_error is not None:
+            raise fake.get_error
+        turns = fake.sessions[session_id]
+        return {
+            "session_id": session_id,
+            "project_metadata": turns[-1]["reply"]["project_metadata"],
+            "turn_number": len(turns),
+            "conversation": [
+                {"text": t["text"], "attachments": t["attachments"]} for t in turns
+            ],
+            "options": turns[-1]["options"],
+            "estimates": [copy.deepcopy(t["reply"]) for t in turns],
+        }
+
+    monkeypatch.setattr(api_client, "list_sessions", list_sessions)
+    monkeypatch.setattr(api_client, "get_session", get_session)
 
     monkeypatch.setattr(api_client, "create_session", create_session)
 
@@ -93,7 +133,9 @@ def backend(monkeypatch):
             raise fake.error
         reply = copy.deepcopy(fake.reply)
         reply.setdefault("project_metadata", {})
-        reply.setdefault("turn_number", 1)
+        reply.setdefault(
+            "turn_number", len(fake.sessions.get(kwargs["session_id"], [])) + 1
+        )
         # As the backend does: the format comes from the request, and only the narrative
         # keeps the level that was asked for
         reply["output_format"] = kwargs["output_format"]
@@ -102,6 +144,20 @@ def backend(monkeypatch):
             if kwargs["output_format"] == "narrative"
             else "detailed"
         )
+        if reply.get("status") != "out_of_scope":
+            turns = fake.sessions.pop(kwargs["session_id"], [])
+            turns.append(
+                {
+                    "text": kwargs["transcript"],
+                    "attachments": [name for name, *_ in kwargs["attachments"] or []],
+                    "options": {
+                        key: kwargs[key]
+                        for key in ("project_type", "detail_level", "output_format")
+                    },
+                    "reply": copy.deepcopy(reply),
+                }
+            )
+            fake.sessions[kwargs["session_id"]] = turns
         return reply
 
     monkeypatch.setattr(api_client, "create_session_estimate", create_session_estimate)
@@ -282,12 +338,13 @@ def test_phase_assumptions_are_shown_under_their_phase(backend):
     assert "• The client provides the brand guide" in [t.value for t in at.text]
 
 
-def test_new_estimation_clears_the_previous_estimate(backend):
+def test_new_estimation_starts_from_an_empty_form(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
     assert len(at.session_state["llm_history"]) == 1
 
+    button(at, "Back to sessions").click().run()
     button(at, "New estimation").click().run()
 
     assert len(at.text_area) == 1
@@ -407,7 +464,7 @@ def test_edit_button_starts_from_the_estimate_when_nothing_was_changed(backend):
     assert at.number_input(key="contingency_percent").value == 10.0
 
 
-def test_new_estimation_from_the_editor_discards_the_edits(backend):
+def test_a_new_estimation_after_the_editor_starts_from_the_backends_estimate(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
@@ -415,6 +472,8 @@ def test_new_estimation_from_the_editor_discards_the_edits(backend):
     design_id = at.session_state["phases"][0]["id"]
     at.text_input(key=f"phase_name_{design_id}").input("Discovery").run()
 
+    button(at, "Back to sessions").click().run()
+    backend.session_id = "99999999-2222-4333-8444-555555555555"
     button(at, "New estimation").click().run()
     submit(at)
     open_editor(at)
@@ -467,13 +526,15 @@ def test_description_is_shown_as_typed_in_a_quote(backend):
     assert not any("<em>" in m.value for m in at.markdown)
 
 
-def test_session_is_created_once_on_page_load_and_kept(backend):
+def test_session_is_created_when_a_new_estimation_starts_and_kept(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
 
-    assert at.session_state["session_id"] == backend.session_id
-    assert backend.session_calls == 1
+    # The home page only lists: an empty session would clutter the list
+    assert at.session_state["session_id"] is None
+    assert backend.session_calls == 0
 
     open_form(at)
+    assert at.session_state["session_id"] == backend.session_id
     submit(at)
 
     # Reruns and screen changes do not open another conversation
@@ -486,6 +547,7 @@ def test_session_failure_is_shown_and_retried_on_the_next_run(backend):
         "Could not reach the backend at http://test."
     )
     at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
 
     assert at.session_state["session_id"] is None
     assert any("Could not start a conversation" in w.value for w in at.warning)
@@ -576,16 +638,21 @@ def test_no_session_blocks_the_send_with_a_message(backend):
     assert "no conversation" in at.error[0].value
 
 
-def test_new_estimation_continues_the_same_conversation(backend):
+def test_a_followup_continues_the_session_and_a_new_estimation_opens_another(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
+    first = backend.session_id
+    send_followup(at, round_=1)
+    assert [c["session_id"] for c in backend.calls] == [first, first]
 
+    backend.session_id = "99999999-2222-4333-8444-555555555555"
+    button(at, "Back to sessions").click().run()
     button(at, "New estimation").click().run()
-    submit(at, description="Now add online payments to the booking portal.")
+    submit(at, description="A different project: an internal HR tool.")
 
-    assert [c["session_id"] for c in backend.calls] == [backend.session_id] * 2
-    assert backend.session_calls == 1
+    assert backend.calls[-1]["session_id"] == backend.session_id != first
+    assert backend.session_calls == 2
 
 
 PROJECT_METADATA = {
@@ -640,20 +707,18 @@ def test_no_project_metadata_shows_nothing(backend):
     assert "What we know about the project" not in all_text(at)
 
 
-def test_project_metadata_stays_after_a_new_estimation_and_updates(backend):
+def test_project_metadata_updates_with_a_followup(backend):
     backend.reply = make_reply(project_metadata=PROJECT_METADATA)
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
-
-    button(at, "New estimation").click().run()
 
     assert at.session_state["project_metadata"] == PROJECT_METADATA
 
     backend.reply = make_reply(
         project_metadata={**PROJECT_METADATA, "assumed_team_size": 5}
     )
-    submit(at, description="Now add online payments to the booking portal.")
+    send_followup(at, round_=1)
 
     assert r":blue-badge[Team\: 5 people]" in " ".join(all_text(at))
 
@@ -662,70 +727,184 @@ def labels(at: AppTest) -> list[str]:
     return [b.label for b in at.button]
 
 
-def test_new_conversation_is_offered_only_after_a_turn(backend):
+def test_there_is_no_new_conversation_button(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
-
     assert "New conversation" not in labels(at)
 
     submit(at)
 
-    assert "New conversation" in labels(at)
+    assert "New conversation" not in labels(at)
+    assert "New estimation" not in labels(at)
+    assert "Back to sessions" in labels(at)
 
 
-def test_new_conversation_opens_a_new_session_and_clears_everything(backend):
-    backend.reply = make_reply(project_metadata=PROJECT_METADATA, turn_number=2)
+def test_the_list_is_empty_until_an_estimate_exists(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    assert "Active sessions" not in [s.value for s in at.subheader]
+
+    open_form(at)
+    button(at, "Back").click().run()
+
+    assert "Active sessions" not in [s.value for s in at.subheader]
+    assert "Open" not in labels(at)
+
+
+def open_buttons(at: AppTest) -> list:
+    return [b for b in at.button if b.label == "Open"]
+
+
+def two_sessions(backend, at) -> tuple[str, str]:
+    """Two worked on sessions, the second one the latest. Ends on the home page."""
+    first, second = backend.session_id, "99999999-2222-4333-8444-555555555555"
+    open_form(at)
+    submit(at, description="A booking portal for clinics.")
+    button(at, "Back to sessions").click().run()
+    backend.session_id = second
+    button(at, "New estimation").click().run()
+    submit(at, description="An internal HR tool.")
+    button(at, "Back to sessions").click().run()
+    return first, second
+
+
+def test_the_list_shows_each_session_with_the_latest_first(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    two_sessions(backend, at)
+
+    assert "Active sessions" in [s.value for s in at.subheader]
+    titles = [m.value for m in at.markdown if m.value.startswith("**")]
+    assert titles == [
+        "**An internal HR tool\\.**",
+        "**A booking portal for clinics\\.**",
+    ]
+    assert len(open_buttons(at)) == 2
+
+
+def test_the_list_prefers_the_project_name(backend):
+    backend.reply = make_reply(project_metadata=PROJECT_METADATA)
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
-    at.file_uploader(key="attachments").set_value(
-        ("spec.pdf", b"%PDF-data", "application/pdf")
-    )
     submit(at)
-    old_session = backend.session_id
-    backend.session_id = "99999999-2222-4333-8444-555555555555"
+    button(at, "Back to sessions").click().run()
 
-    button(at, "New conversation").click().run()
+    assert "**Clinic portal**" in [m.value for m in at.markdown]
 
-    assert backend.session_calls == 2
-    assert at.session_state["session_id"] == backend.session_id != old_session
-    assert at.session_state["project_metadata"] == {}
-    assert at.session_state["turn_number"] == 0
-    assert at.session_state["result"] is None
-    assert at.session_state["llm_history"] == []
-    # On the empty form: no text, no file, no tags, nothing to restart
-    assert at.text_area(key="description").value == ""
-    assert at.file_uploader(key="attachments").value in (None, [])
-    assert "What we know about the project" not in all_text(at)
-    assert "New conversation" not in labels(at)
+
+def test_a_failing_list_is_reported_and_the_new_estimation_still_works(backend):
+    backend.list_error = ApiClientError("Could not reach the backend at http://test.")
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+
+    assert any("Could not load your sessions" in w.value for w in at.warning)
+    open_form(at)
+    assert len(at.text_area) == 1
+
+
+def test_opening_a_session_shows_its_estimate_conversation_and_metadata(backend):
+    backend.reply = make_reply(project_metadata=PROJECT_METADATA)
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    send_followup(at, round_=1)
+    first = backend.session_id
+    button(at, "Back to sessions").click().run()
+    assert at.session_state["session_id"] is None
+
+    open_buttons(at)[0].click().run()
+
+    assert at.session_state["screen"] == "estimate"
+    assert at.session_state["session_id"] == first
+    assert at.session_state["turn_number"] == 2
+    assert at.session_state["project_metadata"] == PROJECT_METADATA
+    assert [m["text"] for m in at.session_state["conversation"]] == [
+        DESCRIPTION,
+        FOLLOWUP,
+    ]
+    assert len(at.session_state["llm_history"]) == 2
+    assert r":blue-badge[Team\: 3 people]" in " ".join(all_text(at))
     assert not at.exception
 
 
-def test_next_estimate_after_new_conversation_goes_to_the_new_session(backend):
+def test_a_reopened_session_takes_the_next_turn(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
-    open_form(at)
-    submit(at)
-    backend.session_id = "99999999-2222-4333-8444-555555555555"
-    button(at, "New conversation").click().run()
+    first, _ = two_sessions(backend, at)
 
-    submit(at)
+    # The older session is the second row
+    open_buttons(at)[1].click().run()
+    send_followup(at, round_=0)
 
-    assert [c["session_id"] for c in backend.calls] == [
-        "11111111-2222-4333-8444-555555555555",
-        backend.session_id,
+    assert backend.calls[-1]["session_id"] == first
+    assert at.session_state["turn_number"] == 2
+
+
+def test_the_sessions_do_not_mix(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    two_sessions(backend, at)
+
+    open_buttons(at)[0].click().run()
+    assert [m["text"] for m in at.session_state["conversation"]] == [
+        "An internal HR tool."
+    ]
+    button(at, "Back to sessions").click().run()
+    open_buttons(at)[1].click().run()
+
+    assert [m["text"] for m in at.session_state["conversation"]] == [
+        "A booking portal for clinics."
     ]
 
 
-def test_new_conversation_keeps_working_when_the_backend_is_down(backend):
+def test_the_editor_edits_are_kept_when_the_session_is_reopened(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
-    backend.session_error = ApiClientError("Could not reach the backend.")
+    open_editor(at)
+    design_id = at.session_state["phases"][0]["id"]
+    at.text_input(key=f"phase_name_{design_id}").input("Discovery").run()
 
-    button(at, "New conversation").click().run()
+    # Straight from the editor: the last edit is saved too
+    button(at, "Back to sessions").click().run()
+    open_buttons(at)[0].click().run()
+    open_editor(at)
 
+    assert phase_name_inputs(at) == ["Discovery", "Development"]
+
+
+def test_a_gone_session_is_reported_on_the_home_page(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    button(at, "Back to sessions").click().run()
+    backend.get_error = ApiClientError("gone", "session_not_found")
+
+    open_buttons(at)[0].click().run()
+
+    assert at.session_state["screen"] == "home"
+    assert any("That session is gone" in w.value for w in at.warning)
+    assert not at.exception
+
+
+def test_a_session_lost_while_on_its_estimate_goes_back_to_the_list(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+    backend.error = ApiClientError("Request failed (404)", "session_not_found")
+
+    send_followup(at, round_=1)
+
+    assert at.session_state["screen"] == "home"
     assert at.session_state["session_id"] is None
-    assert any("Could not start a conversation" in w.value for w in at.warning)
-    assert at.session_state["project_metadata"] == {}
+    assert any("The conversation was lost" in w.value for w in at.warning)
+    assert not at.exception
+
+
+def test_back_from_the_form_keeps_what_was_typed(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    at.text_area(key="description").input("A draft I did not send").run()
+
+    button(at, "Back").click().run()
+    assert at.session_state["screen"] == "home"
+    assert backend.calls == []
 
 
 FOLLOWUP = "The clinics also need online payments with Stripe."
@@ -843,19 +1022,18 @@ def test_every_message_of_the_conversation_is_shown_in_order(backend):
     assert "Attachments: spec.pdf" in text
 
 
-def test_the_history_stays_after_a_new_estimation_and_goes_with_a_new_conversation(
+def test_the_conversation_grows_with_followups_and_a_new_estimation_starts_empty(
     backend,
 ):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
-
-    button(at, "New estimation").click().run()
-    submit(at, description="Now add online payments to the booking portal.")
+    send_followup(at, round_=1)
     assert at.session_state.conversation[0]["text"] == DESCRIPTION
     assert len(at.session_state.conversation) == 2
 
-    button(at, "New conversation").click().run()
+    button(at, "Back to sessions").click().run()
+    button(at, "New estimation").click().run()
     assert at.session_state.conversation == []
 
 
@@ -902,12 +1080,13 @@ def test_vague_followup_keeps_the_estimate_and_shows_the_notice(backend):
     assert at.session_state.screen == "estimate"
 
 
-def test_new_estimation_clears_the_followup_form(backend):
+def test_a_new_estimation_has_an_empty_followup_form(backend):
     at = AppTest.from_file(str(APP), default_timeout=20).run()
     open_form(at)
     submit(at)
     at.text_area(key="followup_text_1").input(FOLLOWUP).run()
 
+    button(at, "Back to sessions").click().run()
     button(at, "New estimation").click().run()
     submit(at)
 

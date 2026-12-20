@@ -17,7 +17,7 @@ from app.schemas.estimation import DetailLevel, EstimationRequest
 from app.schemas.llm_call import LLMCallRecord
 from app.services import estimation
 from app.services.metadata_extractor import extract_metadata
-from app.services.sessions import Session
+from app.services.sessions import SavedTurn, Session, now
 
 logger = get_logger(__name__)
 
@@ -30,6 +30,8 @@ async def generate_session_estimate(
     request: EstimationRequest,
     user_text: str,
     attachment_count: int = 0,
+    transcript: str | None = None,
+    attachment_names: list[str] | None = None,
 ) -> dict:
     """Run one turn and return the usual estimate result plus `project_metadata`,
     `turn_number` and `metadata_updated`.
@@ -37,7 +39,9 @@ async def generate_session_estimate(
     `request` carries the validated fields of the turn. `user_text` is what the model
     reads as the project description: the transcript followed by the attachment blocks,
     which can be longer than the description limit, so it is passed apart.
-    `attachment_count` is only for the log.
+    `attachment_count` is only for the log. `transcript` (what the user typed, without the
+    attachment blocks) and `attachment_names` are kept with the saved turn so the client can
+    show the conversation again; `transcript` defaults to `user_text`.
 
     Nothing is saved to the session unless the reply is valid and in scope: an error
     raised by the pipeline leaves the history, the metadata and the turn number as they were.
@@ -47,7 +51,9 @@ async def generate_session_estimate(
         with bound_contextvars(
             operation="session_estimate", prompt_version=SESSION_PROMPT_VERSION
         ):
-            result = await _run_turn(session, request, user_text)
+            result = await _run_turn(
+                session, request, user_text, transcript, attachment_names or []
+            )
             log_turn(session, result, attachment_count)
             return result
 
@@ -75,7 +81,11 @@ def log_turn(session: Session, result: dict, attachment_count: int) -> None:
 
 
 async def _run_turn(
-    session: Session, request: EstimationRequest, user_text: str
+    session: Session,
+    request: EstimationRequest,
+    user_text: str,
+    transcript: str | None,
+    attachment_names: list[str],
 ) -> dict:
     # Before any LLM call, on the attachments too (D8)
     check_input(user_text)
@@ -136,4 +146,19 @@ async def _run_turn(
     response["project_metadata"] = session.metadata
     response["turn_number"] = session.turn_number
     response["metadata_updated"] = metadata_updated
+    if response["status"] == "estimated":
+        # Still no await since the history was saved, so the turn is saved all or nothing
+        session.turns.append(
+            SavedTurn(
+                text=user_text if transcript is None else transcript,
+                attachments=attachment_names,
+                options={
+                    "project_type": request.project_type,
+                    "detail_level": request.detail_level,
+                    "output_format": request.output_format,
+                },
+                response=response,
+            )
+        )
+        session.updated_at = now()
     return response

@@ -384,6 +384,8 @@ The frontend must use the same value. To change the key, update both and restart
 |--------|------|-------------|
 | `POST` | `/api/v1/estimate` | Creates the estimate of a project. See [Estimate request and reply](#estimate-request-and-reply). |
 | `POST` | `/api/v1/sessions` | Creates an empty conversation session and returns `{"session_id": "<uuid4>"}` with `201`. The session lives in the process memory, so a restart loses it. |
+| `GET` | `/api/v1/sessions` | Lists the sessions that have at least one saved estimate, the latest worked on first: `session_id`, `project_name`, `first_message`, `turn_number` and the dates. There are no users, so it lists every session in the process. |
+| `GET` | `/api/v1/sessions/{session_id}` | The state of one session, to show it again: `project_metadata`, `turn_number`, the user's `conversation`, the `options` of the last turn and the reply of each saved turn in `estimates`. `404` for an unknown id, `409` while the session has no saved turn. |
 | `POST` | `/api/v1/sessions/{session_id}/estimate` | Sends one turn of a conversation, as `multipart/form-data`, with optional PDF and Word attachments. See [Session estimate](#session-estimate). |
 | `GET` | `/health` | Health check. Returns `200 OK` with `{"status": "healthy"}` when the server is running. |
 

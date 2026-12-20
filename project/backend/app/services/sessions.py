@@ -17,6 +17,7 @@ learn the pattern, and it is out of scope for this phase.
 import asyncio
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Literal, TypedDict
 
@@ -111,12 +112,36 @@ class ConversationHistory:
 
 
 @dataclass
+class SavedTurn:
+    """One turn the session saved, as the client needs it to reopen the conversation.
+
+    Apart from the history on purpose: the history is trimmed by the window and holds the
+    rendered prompt, while this keeps what the user wrote, the choices of the turn and the
+    reply the user saw. It is only read to show the session again, never sent to the LLM.
+    """
+
+    text: str
+    attachments: list[str]
+    options: dict
+    response: dict
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+@dataclass
 class Session:
     session_id: str
     history: ConversationHistory
     metadata: ProjectMetadata = field(default_factory=ProjectMetadata)
     # Turns saved so far. Unlike the history length, the window never lowers it.
     turn_number: int = 0
+    created_at: datetime = field(default_factory=now)
+    updated_at: datetime = field(default_factory=now)
+    # Every saved turn, oldest first. Unlike the history, the window does not trim it, so
+    # it grows with the conversation: part of the volatility accepted in the docstring.
+    turns: list[SavedTurn] = field(default_factory=list)
     # Two turns at once would interleave their writes to the history and the metadata
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -138,6 +163,12 @@ class SessionStore:
 
     def get(self, session_id: str) -> Session | None:
         return self._sessions.get(session_id)
+
+    def list_active(self) -> list[Session]:
+        """The sessions with at least one saved turn, the latest worked on first. An empty
+        session is not listed: there is nothing to go back to."""
+        active = [session for session in self._sessions.values() if session.turns]
+        return sorted(active, key=lambda session: session.updated_at, reverse=True)
 
 
 @lru_cache

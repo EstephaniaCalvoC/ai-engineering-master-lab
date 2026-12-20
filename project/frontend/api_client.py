@@ -39,9 +39,10 @@ def _call(
     transport: httpx.BaseTransport | None,
     timeout: httpx.Timeout,
     is_valid,
+    method: str = "POST",
     **request_args,
 ) -> dict:
-    """POST to the backend and return the JSON reply. Raises ApiClientError for a failed
+    """Call the backend (a POST unless `method` says otherwise) and return the JSON reply. Raises ApiClientError for a failed
     call, an unreachable backend, or a reply that `is_valid` rejects."""
     try:
         with httpx.Client(
@@ -50,7 +51,7 @@ def _call(
             timeout=timeout,
             transport=transport,
         ) as client:
-            response = client.post(path, **request_args)
+            response = client.request(method, path, **request_args)
         if response.status_code == httpx.codes.UNAUTHORIZED:
             raise ApiClientError(UNAUTHORIZED_MESSAGE, "unauthorized")
         if response.is_error:
@@ -122,6 +123,58 @@ def create_session(
     return result["session_id"]
 
 
+def list_sessions(
+    base_url: str,
+    *,
+    api_key: str,
+    transport: httpx.BaseTransport | None = None,
+) -> list[dict]:
+    """The sessions that have an estimate, the latest worked on first. Each one is
+    {"session_id", "project_name", "first_message", "turn_number", "updated_at", ...}.
+    Raises ApiClientError."""
+    result = _call(
+        base_url,
+        path=SESSIONS_PATH,
+        method="GET",
+        api_key=api_key,
+        transport=transport,
+        timeout=SESSION_TIMEOUT,
+        is_valid=lambda r: (
+            isinstance(r, dict)
+            and isinstance(r.get("sessions"), list)
+            and all(
+                isinstance(row, dict)
+                and isinstance(row.get("session_id"), str)
+                and isinstance(row.get("first_message"), str)
+                and isinstance(row.get("turn_number"), int)
+                for row in r["sessions"]
+            )
+        ),
+    )
+    return result["sessions"]
+
+
+def get_session(
+    base_url: str,
+    *,
+    session_id: str,
+    api_key: str,
+    transport: httpx.BaseTransport | None = None,
+) -> dict:
+    """What the app needs to show a session again: `project_metadata`, `turn_number`,
+    `conversation`, `options` and `estimates` (one reply for each saved turn, oldest
+    first). Raises ApiClientError."""
+    return _call(
+        base_url,
+        path=f"{SESSIONS_PATH}/{quote(session_id, safe='')}",
+        method="GET",
+        api_key=api_key,
+        transport=transport,
+        timeout=SESSION_TIMEOUT,
+        is_valid=_is_session_detail,
+    )
+
+
 def create_session_estimate(
     base_url: str,
     *,
@@ -186,6 +239,33 @@ def _is_session_estimate(result) -> bool:
         _is_estimate(result)
         and isinstance(result.get("project_metadata"), dict)
         and isinstance(result.get("turn_number"), int)
+    )
+
+
+def _is_session_detail(result) -> bool:
+    if not isinstance(result, dict):
+        return False
+    conversation = result.get("conversation")
+    estimates = result.get("estimates")
+    return (
+        isinstance(result.get("project_metadata"), dict)
+        and isinstance(result.get("turn_number"), int)
+        and isinstance(result.get("options"), dict)
+        and isinstance(conversation, list)
+        and isinstance(estimates, list)
+        # One message and one reply for each saved turn, and at least one turn
+        and len(conversation) == len(estimates) > 0
+        and all(
+            isinstance(message, dict)
+            and isinstance(message.get("text"), str)
+            and isinstance(message.get("attachments"), list)
+            for message in conversation
+        )
+        # Only estimated turns are saved, so every reply has the numbers
+        and all(
+            _is_estimate(reply) and reply.get("status") != "out_of_scope"
+            for reply in estimates
+        )
     )
 
 

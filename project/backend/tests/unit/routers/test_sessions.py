@@ -345,3 +345,102 @@ def test_history_sent_to_the_llm_never_exceeds_max_turns_pairs(
     assert "Turn 6" in sent[-1][-2]["content"]
     assert "Turn 0" not in "".join(m["content"] for m in sent[-1])
     assert get_session_store().get(session_id).turn_number == 8
+
+
+# --- GET /api/v1/sessions and /sessions/{id}: going back to a session ---
+
+
+def test_list_has_no_sessions_at_first_and_skips_empty_ones(client, session_id):
+    # The session exists, but has no saved turn: there is nothing to go back to
+    response = client.get("/api/v1/sessions")
+
+    assert response.status_code == 200
+    assert response.json() == {"sessions": []}
+
+
+def test_list_shows_a_session_after_its_first_turn(client, fake, session_id):
+    post_turn(client, session_id)
+
+    (row,) = client.get("/api/v1/sessions").json()["sessions"]
+
+    assert row["session_id"] == session_id
+    assert row["turn_number"] == 1
+    assert row["first_message"] == TRANSCRIPT
+    assert row["project_name"] is None
+
+
+def test_list_puts_the_latest_worked_on_session_first(client, fake):
+    first = client.post("/api/v1/sessions").json()["session_id"]
+    second = client.post("/api/v1/sessions").json()["session_id"]
+    post_turn(client, first)
+    post_turn(client, second)
+    post_turn(client, first)
+
+    ids = [
+        row["session_id"] for row in client.get("/api/v1/sessions").json()["sessions"]
+    ]
+
+    assert ids == [first, second]
+
+
+def test_list_cuts_a_long_first_message(client, fake, session_id):
+    post_turn(client, session_id, transcript="x" * 500)
+
+    (row,) = client.get("/api/v1/sessions").json()["sessions"]
+
+    assert len(row["first_message"]) == 80
+
+
+def test_detail_returns_what_is_needed_to_show_the_session_again(
+    client, fake, session_id
+):
+    pdf = make_pdf("Needs an SSO login")
+    post_turn(client, session_id, output_format="phases_table")
+    post_turn(
+        client,
+        session_id,
+        files=[("attachments", ("spec.pdf", pdf, "application/pdf"))],
+        transcript="Also add reports",
+        output_format="phases_table",
+    )
+
+    response = client.get(f"/api/v1/sessions/{session_id}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["turn_number"] == 2
+    assert body["project_metadata"]["mentioned_technologies"] == ["React"]
+    # What the user typed, not the attachment text that was appended to it
+    assert body["conversation"] == [
+        {"text": TRANSCRIPT, "attachments": []},
+        {"text": "Also add reports", "attachments": ["spec.pdf"]},
+    ]
+    assert body["options"]["output_format"] == "phases_table"
+    assert [e["turn_number"] for e in body["estimates"]] == [1, 2]
+    assert body["estimates"][-1]["estimation_output_data"] is not None
+
+
+def test_detail_of_an_unknown_session_is_404(client):
+    response = client.get(f"/api/v1/sessions/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+
+
+def test_detail_of_a_session_without_a_turn_is_409(client, session_id):
+    assert client.get(f"/api/v1/sessions/{session_id}").status_code == 409
+
+
+def test_a_turn_that_fails_is_not_listed(client, fake, session_id):
+    fake.error = LLMUnavailable("down")
+    post_turn(client, session_id)
+
+    assert client.get("/api/v1/sessions").json() == {"sessions": []}
+
+
+def test_session_endpoints_need_the_api_key(client):
+    from app.main import app
+
+    anonymous = TestClient(app)
+
+    assert anonymous.get("/api/v1/sessions").status_code == 401
+    assert anonymous.get("/api/v1/sessions/abc").status_code == 401

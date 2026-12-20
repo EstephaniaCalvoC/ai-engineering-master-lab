@@ -13,7 +13,7 @@ IDs ending in `-B` are backend, `-F` frontend, `-I` infrastructure and docs.
 5. The LLM returns the estimate, validated by the existing schema and guardrails.
 6. The backend saves the turn in the history (sliding window) and updates `project_metadata`.
 7. The frontend renders the estimate and shows `project_metadata` in the side panel.
-8. "New conversation" calls `POST /api/v1/sessions` again and resets the state.
+8. "New estimation" calls `POST /api/v1/sessions` again and starts from an empty form; the earlier sessions stay in a list on the home page, and "Back to sessions" returns to it.
 
 ## Open decisions (settle before coding)
 
@@ -64,7 +64,7 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [x] **S5-011-F** Replace the single description with a transcript field plus `st.file_uploader(accept_multiple_files=True, type=["pdf", "docx"])`. Keep project type, detail level and output format. Show validation and backend errors.
 - [x] **S5-012-F** Show the current `project_metadata` as tags above the estimate, apart from the call metadata of the sidebar (decided with the tutor: they are different things). Needs it in the response: S5-013-B.
 - [x] **S5-013-B** Return `project_metadata` and the turn number in the session response (an extra field on a session-specific response model, not on `EstimationResponse` used by the old endpoint, to keep that contract).
-- [x] **S5-014-F** "New conversation" button: calls `POST /sessions` again and clears the estimate, editor and metadata state.
+- [x] **S5-014-F** (superseded by S5-028) "New conversation" button: calls `POST /sessions` again and clears the estimate, editor and metadata state.
 
 ### Tests
 
@@ -81,7 +81,8 @@ Each has a proposal. Tick it once decided, and write the choice if it differs.
 - [x] **S5-024-F** Follow-up form on the estimate page ("Add more information": text, optional PDF/Word files, "Update estimate"). It sends the next turn of the same conversation with the choices of the current estimate, and replaces the estimate (and discards editor edits, said under the form). Before, the only way to add information was "New estimation", which cleared the form and read as a restart. Errors and the out-of-scope notice stay on the estimate page with the text kept.
 - [x] **S5-025-B** Dry run covers the session flow: `[[mock:vague]]` returns low confidence (out_of_scope path), and the mock estimate grows with each earlier turn and names the attached files. Documented in the backend README.
 - [x] **S5-026-B/F** A turn needs a message, an attachment or both: no minimum length (the 2000 maximum stays). The backend returns 422 `Send a message, an attachment or both.` when both are empty; `transcript` is optional in the form. The frontend applies the same rule before sending, in the form and in the follow-up form. Supersedes the "same length limits as `description`" of S5-004-B and the minimum in D5.
-- [x] **S5-027-F** The estimate page shows the whole conversation: every message the backend saved, oldest first as quotes with their attachment names, kept across "New estimation" and cleared by "New conversation" (or a lost session). An out-of-scope turn is not saved by the backend, so it is not listed.
+- [x] **S5-027-F** The estimate page shows the whole conversation: every message the backend saved, oldest first as quotes with their attachment names, kept across "New estimation" and cleared by starting a new estimation (or a lost session). An out-of-scope turn is not saved by the backend, so it is not listed.
+- [x] **S5-028-B/F** Sessions list instead of the two buttons. The home page lists the active sessions (`GET /api/v1/sessions`: only those with a saved turn, latest first) and **Open** shows one again (`GET /api/v1/sessions/{id}`: metadata, the user's messages, the choices of the last turn and the reply of each saved turn, from the new `Session.turns`). "New estimation" opens a new session (`POST /sessions`, no longer at page load, so empty sessions are not created by just visiting); "Back to sessions" replaces "New conversation" and the old "New estimation" on the estimate pages. The editor draft of each session is kept in the tab (`workspaces`), because the backend does not know the edits. Limits: no users, so every holder of the API key sees every session; `Session.turns` is not trimmed by the window and nothing evicts old sessions; out-of-scope replies are not saved, so they are missing from the reopened metadata panel.
 - [ ] **S5-022-I** `uv run ruff check`, `uv run ruff format --check` and `uv run pytest` pass in `backend/` and `frontend/`, and CI is green. (Local checks pass in both projects as of 2026-12-19. Still to confirm: CI green after the push.)
 - [ ] **S5-023-I** Push `session_05` and send the link to Lia (lia@lidr.co or WhatsApp) before the deadline (D10). Optional screenshot or GIF of three turns with the metadata panel visible.
 

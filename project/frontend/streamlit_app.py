@@ -14,6 +14,8 @@ from api_client import (
     ApiClientError,
     create_session,
     create_session_estimate,
+    get_session,
+    list_sessions,
 )
 from estimate import (
     DETAIL_LEVELS,
@@ -49,6 +51,7 @@ from metadata import (
     totals,
 )
 from pricing import FULL_TIME_WEEKLY_HOURS, PART_TIME_WEEKLY_HOURS, format_usd
+from sessions import history_from_detail, session_caption, session_title
 
 load_dotenv(Path(__file__).with_name(".env"))
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8001")
@@ -130,18 +133,23 @@ st.session_state.setdefault("estimate_notice", None)
 # One entry for each estimate the backend served, for the metadata panel
 st.session_state.setdefault("llm_history", [])
 st.session_state.setdefault("show_metadata", False)
-# The backend conversation of this browser tab (S5-010-F). It is not an estimate key:
-# "New estimation" keeps it, and only "New conversation" replaces it.
+# The backend conversation being worked on (S5-010-F). None on the home page, until the
+# user starts a new estimation or opens a session from the list.
 st.session_state.setdefault("session_id", None)
 st.session_state.setdefault("session_error", None)
+# A message for the home page, such as why a session is gone
+st.session_state.setdefault("home_notice", None)
+# The editor's draft of each session this tab left, by session id: the backend does not
+# know the edits, so they are kept here to reopen the session where it was.
+st.session_state.setdefault("workspaces", {})
 # What the backend inferred about the project in this conversation (`project_metadata`).
-# It belongs to the conversation, not to one estimate, so "New estimation" keeps it.
+# It belongs to the conversation, not to one estimate.
 st.session_state.setdefault("project_metadata", {})
 # Turns the backend saved in this conversation. 0 means the conversation is empty.
 st.session_state.setdefault("turn_number", 0)
 # What the user sent in this conversation, one entry for each turn the backend saved:
 # {"text": ..., "attachments": [names]}. Like the metadata, it belongs to the
-# conversation, so "New estimation" keeps it.
+# conversation.
 st.session_state.setdefault("conversation", [])
 
 # "locked" removes Streamlit's own collapse control on desktop, so only our button shows
@@ -183,15 +191,11 @@ def ensure_session() -> None:
         st.session_state.session_error = str(exc)
 
 
-ensure_session()
-if st.session_state.session_error:
-    st.warning(
-        f"Could not start a conversation. {st.session_state.session_error}",
-        icon=":material/warning:",
-    )
-
-
 def go_home() -> None:
+    """Back to the list of sessions. An estimate on screen is put away first: its editor
+    draft is kept for when the session is opened again, and the page state is cleared."""
+    if st.session_state.result is not None:
+        leave_session()
     st.session_state.screen = HOME
     st.session_state.estimate_error = None
     st.session_state.estimate_notice = None
@@ -206,24 +210,75 @@ def clear_estimate_state() -> None:
     st.session_state.estimate_notice = None
 
 
-def start_new_estimation() -> None:
-    # Runs before the rerun, so the screen and the cleared widgets change together.
-    # The conversation stays: the next estimate is its next turn.
-    clear_estimate_state()
-    st.session_state.screen = FORM
-
-
-def start_new_conversation() -> None:
-    """Forget the conversation (S5-014-F): the estimate, the editor and what the backend
-    inferred. Dropping the id makes ensure_session open a new backend session in the
-    rerun that follows, so the old history is not used again."""
-    clear_estimate_state()
+def reset_session_state() -> None:
+    """Forget the session on screen. The backend keeps it: it can be opened again."""
     st.session_state.project_metadata = {}
     st.session_state.turn_number = 0
     st.session_state.conversation = []
     st.session_state.session_id = None
     st.session_state.session_error = None
+
+
+def leave_session() -> None:
+    session_id = st.session_state.session_id
+    if session_id is not None and st.session_state.draft is not None:
+        st.session_state.workspaces[session_id] = {
+            "draft": st.session_state.draft,
+            "team_settings": st.session_state.team_settings,
+        }
+    clear_estimate_state()
+    reset_session_state()
+
+
+def start_new_estimation() -> None:
+    # Runs before the rerun, so the screen and the cleared widgets change together.
+    # Dropping the id makes the form open a new backend session (ensure_session): its
+    # history and metadata start empty. The sessions already worked on stay in the list.
+    clear_estimate_state()
+    reset_session_state()
+    st.session_state.home_notice = None
     st.session_state.screen = FORM
+
+
+def open_session(session_id: str) -> None:
+    """Show a session of the list again, where the user left it."""
+    st.session_state.home_notice = None
+    try:
+        detail = get_session(
+            API_BASE_URL, session_id=session_id, api_key=BACKEND_API_KEY
+        )
+    except ApiClientError as exc:
+        st.session_state.home_notice = (
+            "That session is gone, for example after a backend restart."
+            if exc.code == SESSION_NOT_FOUND
+            else str(exc)
+        )
+        return
+    clear_estimate_state()
+    last = detail["estimates"][-1]
+    workspace = st.session_state.workspaces.get(session_id)
+    st.session_state.session_id = session_id
+    st.session_state.session_error = None
+    st.session_state.project_metadata = detail["project_metadata"]
+    st.session_state.turn_number = detail["turn_number"]
+    st.session_state.conversation = detail["conversation"]
+    st.session_state.llm_history = history_from_detail(detail)
+    st.session_state.result = last
+    st.session_state.submitted_request = detail["options"]
+    # The edits the user left in the editor, or the backend's estimate if there are none
+    st.session_state.draft = (
+        workspace["draft"]
+        if workspace
+        else initial_draft(last["estimation_output_data"])
+    )
+    st.session_state.team_settings = (
+        workspace["team_settings"]
+        if workspace
+        else team_settings(last["estimation_output_data"])
+    )
+    # New widgets for the follow-up form
+    st.session_state.followup_round = 0
+    st.session_state.screen = ESTIMATE
 
 
 def request_estimate() -> None:
@@ -358,16 +413,24 @@ def generate_estimate(followup: bool = False) -> None:
             )
     except ApiClientError as exc:
         if exc.code == SESSION_NOT_FOUND:
-            # The backend forgot the conversation, for example after a restart. The rerun
-            # below opens a new one (ensure_session); its history and metadata are gone.
-            st.session_state.session_id = None
-            st.session_state.project_metadata = {}
-            st.session_state.turn_number = 0
-            st.session_state.conversation = []
-            st.session_state.estimate_error = (
-                "The conversation was lost, for example after a backend restart. "
-                "A new one was started: send your message again."
-            )
+            # The backend forgot the conversation, for example after a restart. Its
+            # history and metadata are gone.
+            if st.session_state.result is None:
+                # On the form: the rerun opens a new session (ensure_session)
+                reset_session_state()
+                st.session_state.estimate_error = (
+                    "The conversation was lost, for example after a backend restart. "
+                    "A new one was started: send your message again."
+                )
+            else:
+                # An estimate of a lost session cannot be continued: back to the list
+                clear_estimate_state()
+                reset_session_state()
+                st.session_state.screen = HOME
+                st.session_state.home_notice = (
+                    "The conversation was lost, for example after a backend restart. "
+                    "Start a new estimation."
+                )
         else:
             st.session_state.estimate_error = str(exc)
         st.session_state.estimate_requested = False
@@ -711,13 +774,42 @@ def show_home() -> None:
         type="primary",
         icon=":material/add:",
         on_click=start_new_estimation,
+        help="Starts a new conversation. The ones below stay available.",
     )
+    if st.session_state.home_notice:
+        st.warning(st.session_state.home_notice)
+    try:
+        rows = list_sessions(API_BASE_URL, api_key=BACKEND_API_KEY)
+    except ApiClientError as exc:
+        st.warning(f"Could not load your sessions. {exc}", icon=":material/warning:")
+        return
+    if not rows:
+        return
+    st.subheader("Active sessions", anchor=False)
+    for row in rows:
+        with st.container(border=True):
+            text, action = st.columns([4, 1], vertical_alignment="center")
+            # From the user or the model, so it is escaped
+            text.markdown(f"**{escape_markdown(session_title(row))}**")
+            text.caption(session_caption(row))
+            action.button(
+                "Open",
+                key=f"open_{row['session_id']}",
+                icon=":material/arrow_forward:",
+                on_click=open_session,
+                args=(row["session_id"],),
+            )
 
 
 def show_form() -> None:
     st.title("Software Estimator")
     st.button("Back", icon=":material/arrow_back:", on_click=go_home)
-    show_new_conversation_button()
+    ensure_session()
+    if st.session_state.session_error:
+        st.warning(
+            f"Could not start a conversation. {st.session_state.session_error}",
+            icon=":material/warning:",
+        )
     st.subheader("New estimation", anchor=False)
     # Above the form: a widget inside a form only reaches the app on submit, and the
     # detail level below depends on this choice
@@ -737,8 +829,8 @@ def show_form() -> None:
             max_chars=DESCRIPTION_MAX,
             help=(
                 f"Up to {DESCRIPTION_MAX} characters. Describe the scope, the stack, "
-                "the integrations and any deadline. Optional if you attach a file. Each "
-                "estimate continues the same conversation."
+                "the integrations and any deadline. Optional if you attach a file. You can "
+                "add more information from the estimate page."
             ),
         )
         st.file_uploader(
@@ -777,29 +869,16 @@ def show_form() -> None:
         st.warning(st.session_state.estimate_notice)
 
 
-def show_new_conversation_button() -> None:
-    """Shown once the conversation has a saved turn, so there is something to forget."""
-    if st.session_state.turn_number > 0:
+def show_actions(back: bool = True) -> None:
+    """The buttons above an estimate, on its page and on the editable page. The editable
+    page draws its own way back to the list, after the editor (see show_edit_page)."""
+    if back:
         st.button(
-            "New conversation",
-            icon=":material/restart_alt:",
-            on_click=start_new_conversation,
-            help=(
-                "Starts over: discards this estimate, your edits and everything the "
-                "conversation remembers about the project."
-            ),
+            "Back to sessions",
+            icon=":material/arrow_back:",
+            on_click=go_home,
+            help="Your edits are kept. You can open this session again from the list.",
         )
-
-
-def show_actions() -> None:
-    """The buttons above an estimate, on its page and on the editable page."""
-    st.button(
-        "New estimation",
-        icon=":material/add:",
-        on_click=start_new_estimation,
-        help="Discards this estimate and your edits. The conversation continues.",
-    )
-    show_new_conversation_button()
     history = st.session_state.llm_history
     if history:
         st.button(
@@ -886,7 +965,7 @@ def show_conversation(followup_form: bool) -> None:
     """The left column of the estimate and the editor: the actions, what we know about the
     project and the messages. The form to add to them is only on the estimate page,
     because sending it replaces the estimate and discards what the editor holds."""
-    show_actions()
+    show_actions(back=followup_form)
     show_project_metadata()
     st.subheader("Conversation", anchor=False)
     show_request(st.session_state.submitted_request)
@@ -924,8 +1003,16 @@ def show_edit_page() -> None:
         st.title("Editable Estimation", anchor=False)
         show_estimate_editor(st.session_state.result["estimation_output_data"])
         with back:
-            if st.button("Back to estimate", icon=":material/arrow_back:"):
+            back_to_estimate, back_to_sessions = st.columns(2)
+            if back_to_estimate.button(
+                "Back to estimate", icon=":material/arrow_back:", width="stretch"
+            ):
                 st.session_state.screen = ESTIMATE
+                st.rerun()
+            if back_to_sessions.button(
+                "Back to sessions", icon=":material/list:", width="stretch"
+            ):
+                go_home()
                 st.rerun()
 
 

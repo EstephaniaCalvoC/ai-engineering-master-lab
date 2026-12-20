@@ -8,6 +8,8 @@ from api_client import (
     create_estimate,
     create_session,
     create_session_estimate,
+    get_session,
+    list_sessions,
 )
 
 API_KEY = "test-backend-key-" + "x" * 32
@@ -306,3 +308,108 @@ def test_session_estimate_errors_are_readable_and_coded(
         )
 
     assert caught.value.code == code
+
+
+# --- Going back to a session ---
+
+ROW = {
+    "session_id": SESSION_ID,
+    "project_name": None,
+    "first_message": "A booking portal",
+    "turn_number": 1,
+    "created_at": "2026-12-20T10:00:00Z",
+    "updated_at": "2026-12-20T10:05:00Z",
+}
+DETAIL = {
+    "session_id": SESSION_ID,
+    "project_metadata": {},
+    "turn_number": 1,
+    "conversation": [{"text": "A booking portal", "attachments": []}],
+    "options": {
+        "project_type": "web_saas",
+        "detail_level": "detailed",
+        "output_format": "narrative",
+    },
+    "estimates": [SESSION_ESTIMATE],
+}
+
+
+def test_list_sessions_gets_the_rows_with_the_key():
+    sent = []
+
+    def handle(request):
+        sent.append((request.method, request.url.path, request.headers["X-API-Key"]))
+        return httpx.Response(200, json={"sessions": [ROW]})
+
+    rows = list_sessions(
+        "http://test", api_key=API_KEY, transport=httpx.MockTransport(handle)
+    )
+
+    assert rows == [ROW]
+    assert sent == [("GET", "/api/v1/sessions", API_KEY)]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [{}, [], {"sessions": "x"}, {"sessions": [{"session_id": "a"}]}, {"sessions": [1]}],
+)
+def test_list_sessions_invalid_reply_raises(body):
+    with pytest.raises(ApiClientError, match="invalid reply"):
+        list_sessions(
+            "http://test",
+            api_key=API_KEY,
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)),
+        )
+
+
+def test_get_session_gets_the_detail_by_id():
+    sent = []
+
+    def handle(request):
+        sent.append((request.method, request.url.path))
+        return httpx.Response(200, json=DETAIL)
+
+    detail = get_session(
+        "http://test",
+        session_id=SESSION_ID,
+        api_key=API_KEY,
+        transport=httpx.MockTransport(handle),
+    )
+
+    assert detail == DETAIL
+    assert sent == [("GET", f"/api/v1/sessions/{SESSION_ID}")]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {**DETAIL, "estimates": []},
+        {**DETAIL, "conversation": []},
+        {**DETAIL, "estimates": [SESSION_ESTIMATE, SESSION_ESTIMATE]},
+        {**DETAIL, "options": None},
+        {**DETAIL, "estimates": [{**SESSION_ESTIMATE, "estimation_output_data": None}]},
+    ],
+)
+def test_get_session_invalid_reply_raises(body):
+    with pytest.raises(ApiClientError, match="invalid reply"):
+        get_session(
+            "http://test",
+            session_id=SESSION_ID,
+            api_key=API_KEY,
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body)),
+        )
+
+
+def test_get_session_unknown_id_carries_the_not_found_code():
+    with pytest.raises(ApiClientError) as caught:
+        get_session(
+            "http://test",
+            session_id=SESSION_ID,
+            api_key=API_KEY,
+            transport=httpx.MockTransport(
+                lambda r: httpx.Response(404, json={"detail": "Session not found."})
+            ),
+        )
+
+    assert caught.value.code == "session_not_found"

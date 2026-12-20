@@ -14,7 +14,16 @@ from app.schemas.estimation import (
     OutputFormat,
     ProjectType,
 )
-from app.schemas.session import SessionCreated, SessionEstimationResponse
+from app.schemas.session import (
+    SUMMARY_TITLE_MAX,
+    SessionCreated,
+    SessionDetail,
+    SessionEstimationResponse,
+    SessionList,
+    SessionMessage,
+    SessionOptions,
+    SessionSummary,
+)
 from app.services.attachments import (
     Attachment,
     AttachmentError,
@@ -51,6 +60,55 @@ async def create_session():
     session = get_session_store().create()
     logger.info("session_created", session_id=session.session_id[:8])
     return SessionCreated(session_id=session.session_id)
+
+
+@router.get("/sessions", response_model=SessionList)
+async def list_sessions():
+    """The sessions that have an estimate, the latest worked on first.
+
+    There are no users yet, so every holder of the API key sees every session.
+    """
+    return SessionList(
+        sessions=[
+            SessionSummary(
+                session_id=session.session_id,
+                project_name=session.metadata.project_name,
+                first_message=session.turns[0].text.strip()[:SUMMARY_TITLE_MAX],
+                turn_number=session.turn_number,
+                created_at=session.created_at,
+                updated_at=session.updated_at,
+            )
+            for session in get_session_store().list_active()
+        ]
+    )
+
+
+@router.get("/sessions/{session_id}", response_model=SessionDetail)
+async def get_session(session_id: str):
+    session = get_session_store().get(session_id)
+    if session is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Session not found."
+        )
+    if not session.turns:
+        # Created but never estimated: there is nothing to show yet
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The session has no estimate yet.",
+        )
+    return SessionDetail(
+        session_id=session.session_id,
+        project_metadata=session.metadata,
+        turn_number=session.turn_number,
+        created_at=session.created_at,
+        updated_at=session.updated_at,
+        conversation=[
+            SessionMessage(text=turn.text, attachments=turn.attachments)
+            for turn in session.turns
+        ],
+        options=SessionOptions(**session.turns[-1].options),
+        estimates=[turn.response for turn in session.turns],
+    )
 
 
 async def _read_attachments(files: list[UploadFile]) -> list[Attachment]:
@@ -109,7 +167,12 @@ async def estimate_in_session(
     )
     try:
         return await generate_session_estimate(
-            session, request, user_text, attachment_count=len(extracted)
+            session,
+            request,
+            user_text,
+            attachment_count=len(extracted),
+            transcript=transcript,
+            attachment_names=[item.filename for item in extracted],
         )
     except InputGuardrailViolation as exc:
         raise input_blocked_error(exc) from exc
