@@ -13,16 +13,20 @@ configure_logging()
 logger = get_logger(__name__)
 
 # Register Arize tracing and OpenInference instrumentors before importing routers,
-# since app.services.estimation instantiates the LLM client at import time.
+# since app.services.estimation builds the LLM client on first use (at startup, below).
 configure_tracing()
 
 from app.routers import estimation, sessions
+from app.services import estimation as estimation_service
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Fail at startup, not on the first request, when the API key is missing or weak
     get_auth_settings()
+    # Build the LLM adapters, caches and price catalog now, so invalid settings or a
+    # missing price file stop the app at startup instead of on the first request
+    _ = estimation_service.llm
     yield
     shutdown_tracing()
 

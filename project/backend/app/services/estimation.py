@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 from pydantic import ValidationError
 from redis.exceptions import RedisError
@@ -23,7 +24,6 @@ from app.schemas.estimation import (
 from app.schemas.llm_call import LLMCallRecord
 from app.services.estimate_cache import (
     CachedEstimate,
-    EstimateCache,
     build_estimate_cache,
     short_cache_key,
 )
@@ -46,7 +46,6 @@ from app.services.semantic_cache import (
 )
 
 logger = get_logger(__name__)
-settings = get_service_settings()
 
 # Failures that move on to the fallback: provider errors, and invalid replies that asking
 # again cannot fix. A reply that breaks the schema is asked again first (see
@@ -56,51 +55,93 @@ FALLBACK_ERRORS = (LLMRateLimited, LLMUnavailable, LLMInvalidResponse)
 # Times a schema-breaking reply is sent back to the same provider with its errors
 MAX_RE_PROMPTS = 2
 
-# Loaded at import too: the app doesn't start with a missing or invalid price file
-prices = PriceCatalog(settings.MODEL_PRICES_FILE)
-
-llm = LoggedAdapter(
-    build_adapter(
-        provider=settings.MAIN_LLM_PROVIDER,
-        model=settings.MAIN_LLM_MODEL,
-        api_key=settings.main_api_key.get_secret_value(),
-        max_output_tokens=settings.MAX_OUTPUT_TOKENS,
-        max_retries=settings.LLM_MAX_RETRIES,
-    ),
-    prices=prices,
-    fallback_used=False,
+# Built on first use, not at import, so importing this module needs no environment: the
+# settings are read, the price file is loaded and the adapters and caches are built the
+# first time one of these names is read (module __getattr__, PEP 562). Code in this
+# module reads them through `this`, because a bare name never reaches __getattr__.
+# A reload starts clean, so the names are dropped before anything is rebuilt.
+LAZY_NAMES = (
+    "settings",
+    "prices",
+    "llm",
+    "fallback_llm",
+    "MAIN_MODEL",
+    "FALLBACK_MODEL",
+    "cache",
+    "semantic_cache",
 )
+for _name in LAZY_NAMES:
+    globals().pop(_name, None)
 
-fallback_llm = (
-    LoggedAdapter(
+this = sys.modules[__name__]
+
+
+def build_services() -> None:
+    settings = get_service_settings()
+    # The app doesn't start with a missing or invalid price file: main.py reads `llm` at
+    # startup, which builds all of this
+    prices = PriceCatalog(settings.MODEL_PRICES_FILE)
+
+    llm = LoggedAdapter(
         build_adapter(
-            provider=settings.FALLBACK_LLM_PROVIDER,
-            model=settings.FALLBACK_LLM_MODEL,
-            api_key=settings.fallback_api_key.get_secret_value(),
+            provider=settings.MAIN_LLM_PROVIDER,
+            model=settings.MAIN_LLM_MODEL,
+            api_key=settings.main_api_key.get_secret_value(),
             max_output_tokens=settings.MAX_OUTPUT_TOKENS,
             max_retries=settings.LLM_MAX_RETRIES,
         ),
         prices=prices,
-        fallback_used=True,
+        fallback_used=False,
     )
-    if settings.FALLBACK_LLM_PROVIDER
-    and settings.FALLBACK_LLM_MODEL
-    and settings.fallback_api_key
-    else None
-)
 
-# Exact-match cache (D6, D7). None when REDIS_URL is empty, which turns the cache off
-# The configured models are part of the key, so changing either one starts a clean cache
-MAIN_MODEL = llm.model
-FALLBACK_MODEL = fallback_llm.model if fallback_llm else None
-cache: EstimateCache | None = build_estimate_cache(
-    get_cache_settings(), main_model=MAIN_MODEL, fallback_model=FALLBACK_MODEL
-)
+    fallback_llm = (
+        LoggedAdapter(
+            build_adapter(
+                provider=settings.FALLBACK_LLM_PROVIDER,
+                model=settings.FALLBACK_LLM_MODEL,
+                api_key=settings.fallback_api_key.get_secret_value(),
+                max_output_tokens=settings.MAX_OUTPUT_TOKENS,
+                max_retries=settings.LLM_MAX_RETRIES,
+            ),
+            prices=prices,
+            fallback_used=True,
+        )
+        if settings.FALLBACK_LLM_PROVIDER
+        and settings.FALLBACK_LLM_MODEL
+        and settings.fallback_api_key
+        else None
+    )
 
-# Semantic cache (S4-O1-B), checked after an exact-match miss. None when it is off.
-semantic_cache = build_semantic_cache(
-    get_cache_settings(), main_model=MAIN_MODEL, fallback_model=FALLBACK_MODEL
-)
+    # Exact-match cache (D6, D7). None when REDIS_URL is empty, which turns the cache off
+    # The configured models are part of the key, so changing either one starts a clean cache
+    main_model = llm.model
+    fallback_model = fallback_llm.model if fallback_llm else None
+    built = {
+        "settings": settings,
+        "prices": prices,
+        "llm": llm,
+        "fallback_llm": fallback_llm,
+        "MAIN_MODEL": main_model,
+        "FALLBACK_MODEL": fallback_model,
+        "cache": build_estimate_cache(
+            get_cache_settings(), main_model=main_model, fallback_model=fallback_model
+        ),
+        # Semantic cache (S4-O1-B), checked after an exact-match miss. None when it is off.
+        "semantic_cache": build_semantic_cache(
+            get_cache_settings(), main_model=main_model, fallback_model=fallback_model
+        ),
+    }
+    # Names a test already replaced are kept
+    for name, value in built.items():
+        globals().setdefault(name, value)
+
+
+def __getattr__(name: str):
+    if name not in LAZY_NAMES:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    build_services()
+    return globals()[name]
+
 
 # Loaded once at import, so a missing or invalid prompt template fails at startup
 check_prompt_version(ACTIVE_PROMPT_VERSION)
@@ -109,10 +150,10 @@ check_prompt_version(ACTIVE_PROMPT_VERSION)
 def log_fallback(exc: Exception) -> None:
     logger.warning(
         "llm_fallback_triggered",
-        from_provider=llm.provider,
-        from_model=llm.model,
-        to_provider=fallback_llm.provider,
-        to_model=fallback_llm.model,
+        from_provider=this.llm.provider,
+        from_model=this.llm.model,
+        to_provider=this.fallback_llm.provider,
+        to_model=this.fallback_llm.model,
         error_type=type(exc).__name__,
     )
 
@@ -177,10 +218,10 @@ def read_cache(
 ) -> CachedEstimate | None:
     """Return the cached estimate, or None on a miss. A failing cache counts as a miss, so
     the request goes on to the LLM (S4-011)."""
-    if cache is None:
+    if this.cache is None:
         return None
     try:
-        return cache.get(request, prompt_version)
+        return this.cache.get(request, prompt_version)
     except (RedisError, ValidationError) as exc:
         # An invalid entry is a miss too: the next stored answer overwrites it
         log_cache_failure("get", exc)
@@ -192,10 +233,10 @@ def write_cache(
     estimate: CachedEstimate,
     prompt_version: str = ACTIVE_PROMPT_VERSION,
 ) -> None:
-    if cache is None:
+    if this.cache is None:
         return
     try:
-        cache.set(request, prompt_version, estimate)
+        this.cache.set(request, prompt_version, estimate)
     except RedisError as exc:
         # The answer is already computed, so the caller still gets it
         log_cache_failure("set", exc)
@@ -205,6 +246,7 @@ async def read_semantic(
     request: EstimationRequest, prompt_version: str = ACTIVE_PROMPT_VERSION
 ) -> SemanticLookup:
     """Look for a similar description. A failing semantic cache counts as a miss."""
+    semantic_cache = this.semantic_cache
     if semantic_cache is None:
         return MISS
     lookup = await semantic_cache.lookup(request, prompt_version)
@@ -227,8 +269,10 @@ async def write_semantic(
     lookup: SemanticLookup,
     prompt_version: str = ACTIVE_PROMPT_VERSION,
 ) -> None:
-    if semantic_cache is not None:
-        await semantic_cache.store(request, prompt_version, estimate, lookup.vector)
+    if this.semantic_cache is not None:
+        await this.semantic_cache.store(
+            request, prompt_version, estimate, lookup.vector
+        )
 
 
 async def generate_estimation(request: EstimationRequest) -> dict:
@@ -280,8 +324,8 @@ def log_served(request: EstimationRequest, result: dict) -> None:
         cache_key=short_cache_key(
             request,
             ACTIVE_PROMPT_VERSION,
-            main_model=MAIN_MODEL,
-            fallback_model=FALLBACK_MODEL,
+            main_model=this.MAIN_MODEL,
+            fallback_model=this.FALLBACK_MODEL,
         ),
         llm_calls=len(calls),
         # None when any call's cost is unknown, so an unknown cost is never shown as zero
@@ -372,14 +416,16 @@ async def _generate_estimation(request: EstimationRequest) -> dict:
     # that is not logged.
     calls: list[LLMCallRecord | None] = []
     try:
-        result = await generate_with_feedback(llm, system_prompt, user_message, calls)
+        result = await generate_with_feedback(
+            this.llm, system_prompt, user_message, calls
+        )
     except FALLBACK_ERRORS as exc:
-        if fallback_llm is None:
+        if this.fallback_llm is None:
             raise
         log_fallback(exc)
         calls.append(exc.call)
         result = await generate_with_feedback(
-            fallback_llm, system_prompt, user_message, calls
+            this.fallback_llm, system_prompt, user_message, calls
         )
         fallback_used = True
     calls.append(result.call)
