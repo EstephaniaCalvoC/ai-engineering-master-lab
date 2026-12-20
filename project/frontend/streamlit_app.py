@@ -882,16 +882,23 @@ def show_followup_form() -> None:
         st.warning(st.session_state.estimate_notice)
 
 
+def show_conversation(followup_form: bool) -> None:
+    """The left column of the estimate and the editor: the actions, what we know about the
+    project and the messages. The form to add to them is only on the estimate page,
+    because sending it replaces the estimate and discards what the editor holds."""
+    show_actions()
+    show_project_metadata()
+    st.subheader("Conversation", anchor=False)
+    show_request(st.session_state.submitted_request)
+    if followup_form:
+        show_followup_form()
+
+
 def show_estimate_page() -> None:
-    """Two columns: the conversation on the left (actions, what we know, the messages and
-    the form to add to them) and the estimate on the right."""
+    """Two columns: the conversation on the left and the estimate on the right."""
     conversation, estimate = st.columns([2, 3], gap="large")
     with conversation:
-        show_actions()
-        show_project_metadata()
-        st.subheader("Conversation", anchor=False)
-        show_request(st.session_state.submitted_request)
-        show_followup_form()
+        show_conversation(followup_form=True)
     with estimate:
         st.title("Proposed Estimation", anchor=False)
         show_view(st.session_state.result)
@@ -905,17 +912,21 @@ def show_estimate_page() -> None:
 
 
 def show_edit_page() -> None:
-    # The Back button sits at the top, but it is drawn after the editor. Its click is read
-    # in the same run as the editor's values, so the last edits are saved before the page
-    # changes.
-    back = st.container()
-    show_actions()
-    st.title("Editable Estimation", anchor=False)
-    show_estimate_editor(st.session_state.result["estimation_output_data"])
-    with back:
-        if st.button("Back to estimate", icon=":material/arrow_back:"):
-            st.session_state.screen = ESTIMATE
-            st.rerun()
+    """The same two columns, with the editable estimate on the right."""
+    conversation, editor = st.columns([2, 3], gap="large")
+    with conversation:
+        show_conversation(followup_form=False)
+    with editor:
+        # The Back button sits at the top, but it is drawn after the editor. Its click is
+        # read in the same run as the editor's values, so the last edits are saved before
+        # the page changes.
+        back = st.container()
+        st.title("Editable Estimation", anchor=False)
+        show_estimate_editor(st.session_state.result["estimation_output_data"])
+        with back:
+            if st.button("Back to estimate", icon=":material/arrow_back:"):
+                st.session_state.screen = ESTIMATE
+                st.rerun()
 
 
 if st.session_state.screen in (HOME, FORM):

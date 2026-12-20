@@ -912,3 +912,17 @@ def test_new_estimation_clears_the_followup_form(backend):
     submit(at)
 
     assert at.text_area(key="followup_text_1").value == ""
+
+
+def test_the_editor_keeps_showing_the_conversation_without_the_followup_form(backend):
+    at = AppTest.from_file(str(APP), default_timeout=20).run()
+    open_form(at)
+    submit(at)
+
+    open_editor(at)
+
+    assert at.session_state.screen == "edit"
+    assert quote_markdown(DESCRIPTION) in all_text(at)
+    assert "Back to estimate" in [b.label for b in at.button]
+    assert "Update estimate" not in [b.label for b in at.button]
+    assert not at.exception
